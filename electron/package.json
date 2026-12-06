@@ -1,11 +1,11 @@
 {
   "name": "guild-manager",
-  "version": "1.4.2",
+  "version": "1.4.8",
   "description": "Guild Manager desktop build",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win --x64"
+    "dist": "node scripts/package-single.cjs"
   },
   "build": {
     "appId": "com.stoic.guildmanager",
@@ -29,7 +29,10 @@
     },
     "files": [
       "main.js",
-      "dist/**/*"
+      "preload.js",
+      "saveStore.js",
+      "dist/**/*",
+      "startupOptions.js"
     ],
     "directories": {
       "output": "../release"

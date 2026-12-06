@@ -58,15 +58,12 @@ button {
 .gm-modal-frame {
   position: relative;
   isolation: isolate;
-  background-image:
-    url("./assets/UI/chrome/modal-frame.png"),
-    linear-gradient(180deg, rgba(24, 19, 36, 0.96), rgba(10, 8, 18, 0.98));
-  background-size: 100% 100%, 100% 100%;
-  background-position: center;
-  background-repeat: no-repeat;
   box-shadow:
     0 20px 80px rgba(0, 0, 0, 0.45),
     0 0 32px rgba(180, 120, 45, 0.14);
+  border: 10px solid transparent;
+  border-image: 110 / 10px / 0 stretch;
+  background: linear-gradient(180deg, rgba(35, 27, 25, 0.97), rgba(10, 9, 16, 0.97));
 }
 
 .gm-modal-frame::before {
@@ -79,12 +76,10 @@ button {
 
 .gm-panel-header::after {
   content: "";
-  position: absolute;
-  left: 50%;
-  bottom: -16px;
+  display: block;
   width: min(72%, 320px);
-  height: 28px;
-  transform: translateX(-50%);
+  height: 14px;
+  margin: 6px auto 0;
   pointer-events: none;
   background: url("./assets/UI/chrome/panel-header.png") center / contain no-repeat;
   opacity: 0.78;
@@ -92,13 +87,11 @@ button {
 
 .gm-button-primary {
   position: relative;
-  overflow: hidden;
-  background-image:
-    url("./assets/UI/chrome/button-primary.png"),
-    linear-gradient(180deg, rgba(120, 76, 18, 0.38), rgba(56, 35, 12, 0.7));
-  background-size: 100% 100%, 100% 100%;
-  background-position: center;
   box-shadow: inset 0 1px rgba(255, 232, 160, 0.18), 0 0 16px rgba(245, 158, 11, 0.08);
+  border: 4px solid transparent;
+  border-image: 46 / 4px / 0 stretch;
+  background: linear-gradient(180deg, rgba(35, 27, 25, 0.97), rgba(10, 9, 16, 0.97));
+  color: #f5dfad;
 }
 
 .gm-button-primary:disabled {
@@ -108,16 +101,12 @@ button {
 
 .gm-button-chrome {
   position: relative;
-  overflow: hidden;
-  border: 1px solid rgba(232, 190, 104, 0.28);
-  background-image:
-    url("./assets/UI/chrome/button-primary.png"),
-    linear-gradient(180deg, rgba(52, 38, 22, 0.96), rgba(18, 14, 16, 0.92));
-  background-size: 100% 100%, 100% 100%;
-  background-position: center;
   box-shadow:
     inset 0 1px rgba(255, 238, 180, 0.18),
     0 8px 22px rgba(0, 0, 0, 0.36);
+  border: 4px solid transparent;
+  border-image: 46 / 4px / 0 stretch;
+  background: linear-gradient(180deg, rgba(35, 27, 25, 0.97), rgba(10, 9, 16, 0.97));
 }
 
 .gm-button-chrome:hover {
@@ -131,26 +120,21 @@ button {
 
 .gm-button-muted {
   position: relative;
-  overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background-image:
-    url("./assets/UI/chrome/slot-frame.png"),
-    linear-gradient(180deg, rgba(30, 34, 44, 0.86), rgba(10, 12, 18, 0.88));
-  background-size: 100% 100%, 100% 100%;
-  background-position: center;
   box-shadow: inset 0 1px rgba(255, 255, 255, 0.08), 0 8px 20px rgba(0, 0, 0, 0.28);
+  border: 4px solid transparent;
+  border-image: 46 / 4px / 0 stretch;
+  background: linear-gradient(180deg, rgba(35, 27, 25, 0.97), rgba(10, 9, 16, 0.97));
 }
 
 .gm-panel-shell {
   position: relative;
   isolation: isolate;
-  background:
-    url("./assets/UI/chrome/modal-frame.png") center / 100% 100% no-repeat,
-    linear-gradient(180deg, rgba(16, 14, 24, 0.98), rgba(5, 5, 12, 0.98));
-  border: 1px solid rgba(214, 166, 82, 0.28);
   box-shadow:
     0 16px 48px rgba(0, 0, 0, 0.42),
     inset 0 1px rgba(255, 235, 170, 0.08);
+  border: 10px solid transparent;
+  border-image: 110 / 10px / 0 stretch;
+  background: linear-gradient(180deg, rgba(35, 27, 25, 0.97), rgba(10, 9, 16, 0.97));
 }
 
 .gm-panel-shell::before {
@@ -170,50 +154,36 @@ button {
 
 .gm-card-chrome {
   position: relative;
-  overflow: hidden;
-  background-image:
-    url("./assets/UI/chrome/slot-frame.png"),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.018));
-  background-size: 100% 100%, 100% 100%;
-  background-position: center;
-  border: 1px solid rgba(214, 166, 82, 0.18);
   box-shadow: inset 0 1px rgba(255, 255, 255, 0.055);
+  border: 4px solid transparent;
+  border-image: 46 / 4px / 0 stretch;
+  background: linear-gradient(180deg, rgba(35, 27, 25, 0.97), rgba(10, 9, 16, 0.97));
 }
 
 .gm-float-card {
-  background-image:
-    url("./assets/UI/chrome/toast-frame.png"),
-    linear-gradient(180deg, rgba(58, 38, 20, 0.9), rgba(12, 9, 12, 0.92));
-  background-size: 100% 100%, 100% 100%;
-  background-position: center;
-  border: 1px solid rgba(214, 166, 82, 0.25);
   box-shadow: 0 12px 34px rgba(0, 0, 0, 0.38);
+  border: 4px solid transparent;
+  border-image: 46 / 4px / 0 stretch;
+  background: linear-gradient(180deg, rgba(35, 27, 25, 0.97), rgba(10, 9, 16, 0.97));
 }
 
 .gm-resource-pill {
-  background-image:
-    url("./assets/UI/chrome/slot-frame.png"),
-    linear-gradient(180deg, rgba(24, 24, 32, 0.86), rgba(8, 8, 12, 0.84));
-  background-size: 100% 100%, 100% 100%;
-  border: 1px solid rgba(214, 166, 82, 0.14);
+  border: 4px solid transparent;
+  border-image: 46 / 4px / 0 stretch;
+  background: linear-gradient(180deg, rgba(35, 27, 25, 0.97), rgba(10, 9, 16, 0.97));
 }
 
 .gm-slot-frame {
   position: relative;
-  overflow: hidden;
-  background-image:
-    url("./assets/UI/chrome/slot-frame.png"),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.025));
-  background-size: 100% 100%, 100% 100%;
-  background-position: center;
+  border: 4px solid transparent;
+  border-image: 46 / 4px / 0 stretch;
+  background: linear-gradient(180deg, rgba(35, 27, 25, 0.97), rgba(10, 9, 16, 0.97));
 }
 
 .gm-toast-frame {
-  background-image:
-    url("./assets/UI/chrome/toast-frame.png"),
-    linear-gradient(180deg, rgba(80, 56, 28, 0.62), rgba(22, 16, 14, 0.82));
-  background-size: 100% 100%, 100% 100%;
-  background-position: center;
+  border: 4px solid transparent;
+  border-image: 46 / 4px / 0 stretch;
+  background: linear-gradient(180deg, rgba(35, 27, 25, 0.97), rgba(10, 9, 16, 0.97));
 }
 
 .gm-room-surface {
@@ -252,8 +222,8 @@ button {
 .gm-panel-shell.fixed,
 .gm-modal-frame.fixed,
 .gm-float-card.fixed {
-  max-width: calc(100vw - 1rem);
-  max-height: calc(100dvh - 1rem);
+  max-width: calc(var(--gm-width, 100vw) - 1rem);
+  max-height: calc(var(--gm-height, 100dvh) - 1rem);
 }
 
 .gm-float-card.fixed {
@@ -261,17 +231,17 @@ button {
 }
 
 .gm-float-card.fixed.w-72 {
-  width: min(18rem, calc(100vw - 3rem)) !important;
+  width: min(18rem, calc(var(--gm-width, 100vw) - 3rem)) !important;
 }
 
 .gm-panel-shell.absolute {
-  max-width: calc(100vw - 1.5rem);
+  max-width: calc(var(--gm-width, 100vw) - 1.5rem);
 }
 
 .gm-panel-shell.fixed.left-2.bottom-2 {
-  width: min(620px, max(360px, 40vw)) !important;
-  max-width: calc(100vw - 1rem);
-  max-height: calc(100dvh - 4rem);
+  width: min(620px, calc(var(--gm-width, 100vw) - 16px)) !important;
+  max-width: calc(var(--gm-width, 100vw) - 1rem);
+  max-height: calc(var(--gm-height, 100dvh) - 4rem);
 }
 
 .truncate[style*="max-width: 92"] {
@@ -298,6 +268,10 @@ button {
   transition: transform 520ms cubic-bezier(0.2, 0.82, 0.22, 1), transform-origin 520ms ease;
   will-change: transform;
 }
+
+.gm-scene-viewport { cursor: grab; }
+.gm-scene-viewport[data-panning="true"], .gm-scene-viewport[data-panning="true"] .gm-world-room,
+.gm-scene-viewport[data-panning="true"] .gm-exterior-zone { cursor: grabbing; }
 
 /* Dungeon clear effects */
 
@@ -385,7 +359,7 @@ button {
   white-space: normal;
   overflow-wrap: anywhere;
   min-width: 0;
-  max-width: min(92px, calc(100vw - 1rem));
+  max-width: min(92px, calc(var(--gm-width, 100vw) - 1rem));
   opacity: 0;
   transition: opacity 160ms ease, transform 160ms ease;
   pointer-events: none;
@@ -543,3 +517,223 @@ button {
   overflow-wrap: anywhere;
   line-height: 1.15;
 }
+
+/* Share raster sources so Vite embeds each decorative frame only once here. */
+.gm-modal-frame, .gm-panel-shell { border-image-source: url("./assets/UI/chrome/modal-frame.png"); }
+.gm-card-chrome, .gm-slot-frame, .gm-float-card, .gm-resource-pill, .gm-toast-frame,
+.gm-button-primary, .gm-button-chrome, .gm-button-muted { border-image-source: url("./assets/UI/chrome/slot-frame.png"); }
+
+/* UI content uses the available window; only scenery may crop. */
+.gm-game-viewport { width: 100vw; height: 100dvh; overflow: hidden; background: #08080f; }
+.gm-game-shell { position: relative; overflow: hidden; background: #08080f; container-type: size; }
+.gm-hud { flex: 0 0 auto; height: auto !important; min-height: 64px; flex-wrap: wrap; padding-block: 8px; }
+.gm-hud > * { min-width: 0; }
+.gm-hud > .flex-1 { flex-wrap: wrap; }
+.gm-hud > .ml-auto { flex-wrap: wrap; max-width: 100%; }
+.gm-hud .gm-resource-pill { flex-shrink: 0; }
+.gm-intro { width: min(300px, calc(var(--gm-width, 100vw) - 16px)) !important; }
+
+/* Navigation owns a flow row. Reflow/expanded goals update --gm-content-top. */
+.gm-toolbar { position: relative; inset: auto !important; width: 100%; max-width: 100%; flex: 0 0 auto; flex-wrap: wrap; align-items: flex-start; border-radius: 0; }
+.gm-toolbar button { white-space: normal; min-height: 36px; pointer-events: auto; }
+.gm-daily-goals { flex: 0 0 auto; max-width: 180px; }
+.gm-learning-panel, .gm-intro, .gm-contract-panel {
+  top: calc(var(--gm-content-top, 160px) + 8px) !important;
+  max-height: calc(var(--gm-height) - var(--gm-content-top, 160px) - 16px) !important;
+}
+.gm-intro { overflow: hidden; }
+.gm-intro > div { max-height: inherit !important; }
+.gm-intro > div > .overflow-y-auto { min-height: 0; }
+.gm-intro .flex.gap-2 { flex-wrap: wrap; }
+.gm-intro button { white-space: normal; }
+.gm-contract-panel { bottom: 8px; z-index: 45; }
+.gm-contract-panel .gm-card-chrome .flex.items-center.justify-between { flex-wrap: wrap; gap: 6px; }
+.gm-contract-panel .gm-card-chrome .flex.items-center.justify-between > .flex { flex-wrap: wrap; }
+
+/* Keep the decision list usable in short windows while retaining all header controls. */
+@container (max-height: 640px) {
+  .gm-contract-panel .gm-panel-titlebar {
+    max-height: 196px;
+    overflow-y: auto;
+  }
+}
+.gm-contract-panel .gm-panel-titlebar:focus-visible,
+.gm-contract-panel [aria-label="수주 가능한 계약 목록"]:focus-visible {
+  outline: 2px solid #e7ca81;
+  outline-offset: -2px;
+}
+
+.gm-room-control { padding: 18px !important; top: 8px !important; max-height: calc(100% - 16px); overflow-y: auto; }
+.gm-room-control h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.gm-room-control h3 > span { margin-left: 0; }
+.gm-room-control > .flex > div { flex: 1 1 auto; min-width: 0; }
+.gm-room-control > .flex > button { flex-shrink: 0; }
+.gm-room-control > .flex:last-child { flex-wrap: wrap; }
+
+.gm-dialog-backdrop { padding: 16px; overflow-y: auto; align-items: safe center; }
+:where(.gm-dialog-backdrop > div) { min-width: 0; max-width: 100%; max-height: calc(var(--gm-height, 100dvh) - 32px); overflow-y: auto; flex-shrink: 0; overflow-wrap: anywhere; }
+.gm-dialog-backdrop > div { max-height: calc(var(--gm-height, 100dvh) - 32px); }
+.gm-dialog-backdrop :where(.flex, .grid) > :where(div, p, span, section, label) { min-width: 0; }
+.gm-dialog-backdrop button { white-space: normal; overflow-wrap: anywhere; flex-shrink: 0; }
+.gm-dialog-backdrop :where(h2,h3,p) { overflow-wrap: anywhere; }
+.gm-dialog-backdrop .gm-panel-titlebar { flex-shrink: 0; gap: 8px; }
+.gm-roster-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.gm-roster-grid .flex.justify-between { gap: 8px; flex-wrap: wrap; }
+.gm-merc-name { overflow-wrap: anywhere; }
+.gm-merc-card > .flex { flex-wrap: wrap; }
+.gm-merc-card > .flex > .flex-1 { flex-basis: 120px; }
+.gm-equipment-modal > :not(.gm-equipment-inventory) { flex-shrink: 0; }
+.gm-equipment-inventory { overflow-y: visible; }
+/* Hire preview: large full-body raster, width ≤420px; backdrop rules above cap height and scroll inside. */
+.gm-hire-preview { width: 420px; }
+.gm-hire-preview > * { flex-shrink: 0; }
+.gm-hire-close { position: sticky; top: 0; align-self: flex-end; z-index: 1; margin-bottom: -2rem; padding: 4px 6px; }
+.gm-hire-head { display: flex; align-items: flex-end; gap: 14px; padding-right: 20px; }
+.gm-hire-portrait { width: 150px; height: 200px; object-fit: contain; object-position: center bottom; object-view-box: var(--gm-hire-view-box, none); flex-shrink: 0; user-select: none; }
+.gm-hire-head .text-lg { overflow-wrap: anywhere; word-break: break-word; }
+@container (max-width: 400px) {
+  .gm-hire-head { flex-direction: column; align-items: center; text-align: center; padding-right: 0; }
+  .gm-hire-head .flex-wrap { justify-content: center; }
+  .gm-hire-portrait { width: 120px; height: 160px; }
+}
+
+/* Frame classes must not cancel Tailwind's explicit positioning. */
+.gm-panel-shell.absolute { position: absolute; }
+.gm-panel-shell.fixed, .gm-modal-frame.fixed, .gm-float-card.fixed { position: fixed; }
+.gm-card-chrome.sticky { position: sticky; }
+.gm-panel-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.gm-panel-header::after { grid-column: 1 / -1; }
+
+/* Same frame language, different action emphasis. */
+.gm-button-primary { background: linear-gradient(180deg, #8b591a, #51320f); color: #fff0c7; }
+.gm-button-muted { border-image-width: 2px; background: linear-gradient(180deg, #20202a, #101017); }
+
+@container (max-width: 1100px) {
+  .gm-hud { min-height: 96px; gap: 8px; padding-inline: 10px; }
+  .gm-room-control { right: 8px !important; }
+}
+@container (max-width: 700px) {
+  .gm-roster-grid { grid-template-columns: minmax(0, 1fr); }
+  .gm-roster-list { max-height: 200px !important; }
+  .gm-toolbar { gap: 4px; }
+  .gm-toolbar button { padding: 4px 8px; }
+  .gm-learning-panel { width: 240px !important; }
+  .gm-room-control { width: 240px !important; }
+  .gm-dialog-backdrop { padding: 8px; }
+  :where(.gm-dialog-backdrop > div) { max-height: calc(var(--gm-height) - 16px); }
+}
+@container (max-width: 560px) {
+  .gm-room-control { width: calc(100% - 16px) !important; }
+  .gm-game-shell:has(.gm-room-control) .gm-learning-panel { visibility: hidden; }
+  .gm-game-shell:has(.gm-intro) .gm-room-control { visibility: hidden; }
+}
+
+/* Keep room effect words together inside the three-column summary. */
+.gm-room-control .grid p { word-break: keep-all; overflow-wrap: normal; }
+
+/* One isolated scene stack: background < zones < back actors < props < front actors. */
+.gm-scene-viewport { isolation: isolate; overflow: hidden; background-size: cover; background-position: center; }
+.gm-scene-camera { z-index: 0; }
+.gm-scene-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; isolation: isolate; user-select: none; }
+.gm-world-background, .gm-world-foreground { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; pointer-events: none; user-select: none; }
+.gm-world-background { z-index: 0; }
+.gm-world-foreground { z-index: 30; }
+.gm-exterior-zone { position: absolute; z-index: 5; border: 0; background: transparent; cursor: zoom-in; }
+.gm-world-room { position: absolute; z-index: auto; background: transparent; }
+.gm-world-room:hover { filter: none; }
+.gm-world-room:hover { background: rgba(225, 177, 81, 0.045); }
+.gm-world-room-title { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 16px; width: 100%; min-height: 54px; padding: 7px 18px; color: #f5dfad; background: rgba(17, 12, 20, 0.82); border: 1px solid rgba(214, 166, 82, 0.45); line-height: 1.25; font-weight: 700; }
+.gm-world-actors { position: absolute; inset: 0; pointer-events: none; }
+.gm-world-actors-back { z-index: 20; }
+.gm-world-actors-front { z-index: 40; }
+.gm-scene-world .gm-room-agent { width: 110px; height: 160px; transition: filter 150ms ease, opacity 150ms ease; }
+.gm-scene-world .gm-room-agent-body { width: 110px; height: 160px; bottom: 0; }
+.gm-scene-world .gm-room-agent-shadow { width: 64px; height: 10px; }
+.gm-scene-world .gm-room-agent-label { top: -38px; font-size: 27px; padding: 4px 8px; max-width: 420px; min-width: 180px; line-height: 1.2; }
+.gm-world-arrivals { position: absolute; z-index: 40; left: 55px; top: 1150px; width: 1060px; height: 350px; display: flex; align-items: end; gap: 20px; overflow-x: auto; }
+.gm-world-arrival { flex: 0 0 190px; display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 0 4px 8px; color: #f5dfad; background: transparent; border: 0; font-size: 25px; line-height: 1.2; text-shadow: 0 1px 3px #000; }
+.gm-world-arrival img { width: 110px; height: 160px; object-fit: contain; object-position: center bottom; }
+.gm-arrivals-menu { position: absolute; z-index: 30; bottom: 8px; left: 8px; max-width: min(280px, 45%); }
+.gm-arrivals-menu summary { cursor: pointer; padding: 5px 8px; font-size: 12px; color: #f5dfad; }
+.gm-arrivals-list { display: flex; flex-direction: column; gap: 4px; padding: 4px; max-height: min(280px, 50vh); overflow-y: auto; }
+.gm-game-shell:has(.gm-arrivals-menu[open]) .gm-learning-panel { visibility: hidden; }
+.gm-room-control { z-index: 40; }
+.gm-scene-zoom-control { position: absolute; z-index: 41; left: 50%; top: 6px; transform: translateX(-50%); display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 4px 8px; color: #f5dfad; font-size: 12px; }
+
+/* Compact chrome. Opening goal details no longer changes the world's viewport. */
+.gm-hud { min-height: 44px; padding: 4px 8px; gap: 6px; z-index: 47; }
+.gm-toolbar { width: fit-content; align-self: flex-start; max-width: 100%; padding: 3px 8px; gap: 4px; border: 0; border-image: none; background: transparent; box-shadow: none; z-index: 48 !important; }
+.gm-toolbar button { min-height: 30px; padding: 3px 8px; }
+.gm-daily-goals { position: relative; border: 0; border-image: none; background: transparent; box-shadow: none; }
+.gm-daily-goals summary { min-height: 30px; padding: 5px 8px; line-height: 20px; }
+.gm-daily-goals > div { position: absolute; top: 100%; right: 0; width: 220px; max-width: calc(var(--gm-width) - 16px); max-height: calc(var(--gm-height) - 120px); overflow-y: auto; padding: 10px; background: #211b21; border: 1px solid #8c6a35; box-shadow: 0 8px 24px #0009; }
+.gm-learning-panel { width: 250px !important; }
+.gm-learning-panel .p-3 { padding: 8px; }
+.gm-learning-panel .space-y-3 > :not([hidden]) ~ :not([hidden]) { margin-top: 7px; }
+.gm-learning-panel .gm-panel-titlebar { padding: 5px 8px; }
+.gm-learning-panel p { line-height: 1.4; }
+@container (max-width: 700px) {
+  .gm-hud { gap: 4px; }
+  .gm-learning-panel { width: 230px !important; }
+  .gm-toolbar { padding: 2px 6px; }
+  .gm-toolbar button { min-height: 28px; }
+}
+
+/* NPC tutorial: raster receptionist portrait + CSS-drawn bubble tail (no SVG). */
+.gm-npc-speech { position: relative; display: grid; grid-template-columns: 52px minmax(0,1fr); gap: 14px; align-items: start; }
+.gm-npc-portrait { width: 52px; height: 64px; display: grid; place-items: end center; overflow: hidden; border: 1px solid #c9a76b; border-radius: 4px; background: #2a2131; font-size: 12px; color: #f5dfad; }
+.gm-npc-portrait img { width: 100%; height: 100%; object-fit: contain; object-position: center bottom; }
+.gm-npc-bubble { --gm-npc-edge: #c9a76b; position: relative; border: 1px solid var(--gm-npc-edge); border-radius: 8px; padding: 8px 10px; background: #201a2b; color: #f5ead9; overflow-wrap: anywhere; word-break: keep-all; min-width: 0; animation: gm-npc-in 180ms ease-out; }
+/* Tail: rotated square sharing the bubble fill, with the two outer edges in the bubble border colour. */
+.gm-npc-bubble::before { content: ""; position: absolute; left: -6px; top: 16px; width: 10px; height: 10px; background: #201a2b; border-left: 1px solid var(--gm-npc-edge); border-bottom: 1px solid var(--gm-npc-edge); transform: rotate(45deg); }
+.gm-npc-cta { display: block; width: 100%; margin-top: 6px; }
+.gm-npc-bubble > p + p { margin-top: 4px; }
+.gm-npc-name { font-size: 11px; font-weight: 700; color: #f5dfad; }
+.gm-npc-name span { color: #d6c3a0; font-weight: 400; }
+.gm-npc-speech[data-mood="success"] .gm-npc-bubble { --gm-npc-edge: #6fbf87; }
+.gm-npc-speech[data-mood="failure"] .gm-npc-bubble { --gm-npc-edge: #d98b7c; }
+.gm-npc-next { font-size: 12px; color: #f5dfad; border-top: 1px solid rgba(201,167,107,0.35); padding-top: 4px; }
+.gm-npc-next strong { margin-right: 4px; }
+.gm-npc-compact { grid-template-columns: 36px minmax(0,1fr); gap: 12px; }
+.gm-npc-compact .gm-npc-portrait { width: 36px; height: 44px; }
+.gm-npc-compact .gm-npc-bubble { font-size: 13px; padding: 6px 8px; line-height: 1.45; }
+.gm-npc-compact .gm-npc-bubble::before { top: 11px; width: 8px; height: 8px; left: -5px; }
+.gm-npc-inline { margin: 6px 0; }
+.gm-contract-panel .gm-npc-inline { max-height: calc(var(--gm-height, 100dvh) * 0.24); overflow-y: auto; }
+.gm-npc-mini { width: 20px; height: 24px; object-fit: contain; object-position: center bottom; flex-shrink: 0; }
+@keyframes gm-npc-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .gm-npc-bubble { animation: none; } }
+@container (max-width: 700px) {
+ .gm-npc-speech:not(.gm-npc-compact) { grid-template-columns: 40px minmax(0,1fr); gap: 12px; }
+ .gm-npc-speech:not(.gm-npc-compact) .gm-npc-portrait { width: 40px; height: 50px; }
+}
+@container (max-width: 700px) {
+ .gm-learning-panel { top: auto !important; bottom: 62px; max-height: 38% !important; }
+ .gm-game-shell:has(.gm-room-control) .gm-learning-panel { visibility: visible; }
+}
+
+/* NPC standee and hire record: existing art only; credit-unknown generation excluded. */
+.gm-learning-panel { width: 300px !important; }
+.gm-npc-speech { grid-template-columns: 76px minmax(0, 1fr); gap: 12px; }
+.gm-npc-portrait { width: 76px; height: 124px; border: 0; border-radius: 0; background: transparent; overflow: visible; }
+.gm-npc-portrait img { object-view-box: inset(4% 12% 4% 12%); image-rendering: pixelated; }
+.gm-npc-bubble { background: #25231c; color: #f0e5cf; }
+.gm-npc-bubble::before { background: #25231c; }
+.gm-npc-compact { grid-template-columns: 40px minmax(0, 1fr); }
+.gm-npc-compact .gm-npc-portrait { width: 40px; height: 48px; }
+.gm-npc-compact .gm-npc-portrait img, .gm-npc-mini { object-view-box: inset(3% 18% 51% 18%); image-rendering: pixelated; }
+.gm-hire-eyebrow { color: #c6ad78; font-size: 11px; font-weight: 700; letter-spacing: .08em; margin-bottom: 6px; }
+.gm-hire-record { background: #d2c3a0; color: #302c22; border: 1px solid #96815b; border-radius: 5px; padding: 10px; box-shadow: inset 0 0 0 1px #eee1bd; }
+.gm-hire-record-title { color: #594d36; font-size: 11px; font-weight: 800; letter-spacing: .06em; padding-bottom: 4px; border-bottom: 1px solid #aa9570; }
+.gm-hire-stat { background: #f4e9cb55; border: 1px solid #ad9971; }
+.gm-hire-stat-value { color: #283a35; font-variant-numeric: tabular-nums; }
+.gm-hire-stat-label { color: #5a4c36; }
+.gm-hire-cost { flex-wrap: wrap; gap: 6px 12px; }
+.gm-hire-preview button:focus-visible { outline: 2px solid #e7ca81; outline-offset: 3px; }
+@container (max-width: 700px) {
+ .gm-learning-panel { width: 268px !important; }
+ .gm-npc-speech:not(.gm-npc-compact) { grid-template-columns: 64px minmax(0, 1fr); gap: 10px; }
+ .gm-npc-speech:not(.gm-npc-compact) .gm-npc-portrait { width: 64px; height: 112px; }
+}
+.gm-learning-panel { max-height: calc(var(--gm-height, 100dvh) - var(--gm-content-top, 160px) - 64px) !important; }
+@container (max-width: 700px) { .gm-learning-panel { max-height: 38% !important; } }

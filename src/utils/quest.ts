@@ -45,14 +45,37 @@ export function limitSuccessfulQuestDeaths(
   return deadIds.filter(id => id !== survivor.id)
 }
 
-export function drawQuestPool(hallLevel: number, activeQuestIds: string[], fame: number): string[] {
-  const count = [5, 7, 9, 12][Math.min(hallLevel - 1, 3)]
+export const GROWTH_OFFER_MAX_DEATH_RISK = 0.03
+export const SPECIALIST_OFFER_MIN_CONDITION_DRAIN = 20
+
+export function questOfferPurpose(quest: Pick<Quest, 'deathRisk' | 'conditionDrain' | 'trapFocus'>): 'growth' | 'specialist' | null {
+  if (quest.trapFocus || quest.conditionDrain >= SPECIALIST_OFFER_MIN_CONDITION_DRAIN || quest.deathRisk >= 0.12) return 'specialist'
+  return quest.deathRisk <= GROWTH_OFFER_MAX_DEATH_RISK && quest.conditionDrain <= 10 ? 'growth' : null
+}
+
+function shuffled<T>(values: T[]): T[] {
+  const copy = [...values]
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[copy[i], copy[j]] = [copy[j], copy[i]]
+  }
+  return copy
+}
+
+export function drawQuestPool(hallLevel: number, activeQuestIds: string[], fame: number, completedQuestIds: string[] = []): string[] {
+  const hallIndex = Number.isFinite(hallLevel) ? Math.max(0, Math.min(Math.trunc(hallLevel) - 1, 3)) : 0
+  const count = [5, 7, 9, 12][hallIndex]
   const guildLv  = computeGuildLevel(fame)
   const maxDiff  = GUILD_MAX_QUEST_DIFF[Math.min(guildLv - 1, 4)]
   const nextDiff = guildLv < 5 ? GUILD_MAX_QUEST_DIFF[guildLv] : 9999
   const prevDiff = guildLv >= 2 ? GUILD_MAX_QUEST_DIFF[guildLv - 2] : 0
 
-  const avail = ALL_QUESTS.filter(q => !activeQuestIds.includes(q.id))
+  const avail = ALL_QUESTS.filter(q => !activeQuestIds.includes(q.id) && (!q.requiredQuestId || completedQuestIds.includes(q.requiredQuestId)))
+  const unlocked = avail.filter(q => q.difficulty <= maxDiff)
+  const reserved = (['growth', 'specialist'] as const).flatMap(purpose => {
+    const candidate = shuffled(unlocked.filter(q => questOfferPurpose(q) === purpose))[0]
+    return candidate ? [candidate] : []
+  })
   const currentTier = avail.filter(q => q.difficulty > prevDiff && q.difficulty <= maxDiff)
   const nextTier = avail
     .filter(q => q.difficulty > maxDiff && q.difficulty <= nextDiff)
@@ -60,8 +83,9 @@ export function drawQuestPool(hallLevel: number, activeQuestIds: string[], fame:
   const lowerTier = prevDiff > 0
     ? avail.filter(q => q.difficulty <= prevDiff).filter(() => Math.random() < 0.30)
     : []
-  const candidates = [...currentTier, ...nextTier, ...lowerTier].sort(() => Math.random() - 0.5)
-  return candidates.slice(0, count).map(q => q.id)
+  const candidates = shuffled([...currentTier, ...nextTier, ...lowerTier])
+  const ids = [...new Set([...reserved, ...candidates].map(q => q.id))].slice(0, count)
+  return shuffled(ids)
 }
 
 export function calcQuestDurationMs(quest: Quest, assignedMercs: Mercenary[]): number {

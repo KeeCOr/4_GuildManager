@@ -1,0 +1,97 @@
+{
+  "project": "4_GM",
+  "date": "2026-11-04",
+  "source": "C:\\work\\project-resume\\games-latest\\4_GM",
+  "tracks": [
+    {
+      "duration": 62.608695652173914,
+      "render_cycle_seconds": 62.608704,
+      "notes_per_cycle": 624,
+      "tempo_us": 652174,
+      "cycle_beats": 96.0,
+      "composition_revision": 2,
+      "project": "4_GM",
+      "track_id": "4_GM",
+      "title": "길드의 긴 식탁",
+      "identity": "용병 길드 경영·리코더와 류트풍 기타",
+      "bpm": 92,
+      "meter_quarter_beats": 3,
+      "hook_scale_degrees": [
+        0,
+        2,
+        1,
+        4,
+        3,
+        2,
+        5,
+        4
+      ],
+      "hook_rhythm": [
+        2,
+        2,
+        3,
+        1,
+        2,
+        1,
+        3,
+        2
+      ],
+      "instruments_gm_zero_based": [
+        74,
+        24
+      ],
+      "mode": "major",
+      "tonic_midi": 60,
+      "ogg": "D:\\CodexWork\\20261104-game-bgm\\rendered\\4_GM.ogg",
+      "midi": "D:\\CodexWork\\20261104-game-bgm\\rendered\\4_GM.mid",
+      "sample_rate": 44100,
+      "channels": 2,
+      "frames": 2761043,
+      "peak": 0.2918053865432739,
+      "rms": 0.06985943764448166,
+      "seam_step": 0.0004612766206264496,
+      "sha256": "c75e54857affa1324aa8436f8662447516249cf8a60a82831a40917cfe59665a",
+      "loudness_pre_normalization": {
+        "input_i": "-29.88",
+        "input_tp": "-19.73",
+        "input_lra": "2.80",
+        "input_thresh": "-39.88",
+        "output_i": "-20.48",
+        "output_tp": "-10.84",
+        "output_lra": "2.10",
+        "output_thresh": "-30.48",
+        "normalization_type": "dynamic",
+        "target_offset": "-0.52"
+      },
+      "composition": "Original MIDI leitmotif and arrangement; rendered with GeneralUser GS 2.0.3 and FluidSynth 2.6.2.",
+      "soundfont_license_url": "https://github.com/mrbumpy409/GeneralUser-GS/blob/main/documentation/LICENSE.txt",
+      "auditory_review": "not verified; signal and asset checks only"
+    }
+  ],
+  "installed_assets": [
+    {
+      "track_id": "4_GM",
+      "path": "src/assets/audio/bgm_main_loop.ogg",
+      "before_sha256": "4a1a1fc3cce572713669b4bf73ce835bfd6bd2e9c5699beede847b4ac72f314f",
+      "before_bytes": 49162,
+      "sha256": "c75e54857affa1324aa8436f8662447516249cf8a60a82831a40917cfe59665a",
+      "bytes": 1022186,
+      "duration": 62.608695652173914,
+      "title": "길드의 긴 식탁"
+    },
+    {
+      "track_id": "4_GM",
+      "path": "public/audio/bgm_main_loop.ogg",
+      "before_sha256": "4a1a1fc3cce572713669b4bf73ce835bfd6bd2e9c5699beede847b4ac72f314f",
+      "before_bytes": 49162,
+      "sha256": "c75e54857affa1324aa8436f8662447516249cf8a60a82831a40917cfe59665a",
+      "bytes": 1022186,
+      "duration": 62.608695652173914,
+      "title": "길드의 긴 식탁"
+    }
+  ],
+  "playback": "existing owner preserved",
+  "verification": "media decoded and measured; game-specific tests recorded separately",
+  "executable_updated": false,
+  "perceptual_identification": "unverified; requires blind listening"
+}

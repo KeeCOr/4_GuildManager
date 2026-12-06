@@ -1,0 +1,14 @@
+/* Raster frames remain discrete; room navigation moves the actor and its hit target together. */
+img[data-gm-motion="frames"] { animation: none !important; transform: none !important; }
+.gm-room-agent:has(img[data-gm-motion="frames"]) { animation: none !important; }
+.gm-room-agent-body:has(> img[data-gm-motion="frames"]) {
+  animation: none !important;
+  transform: translateX(-50%) scaleX(var(--roam-facing, var(--agent-facing)));
+}
+[data-gm-motion-hidden="true"] .gm-room-agent,
+[data-gm-motion-hidden="true"] .gm-room-agent-body { animation-play-state: paused !important; }
+[data-gm-motion-reduced="true"] .gm-room-agent,
+[data-gm-motion-reduced="true"] .gm-room-agent-body { animation: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .gm-room-agent, .gm-room-agent-body { animation: none !important; }
+}

@@ -1,5 +1,6 @@
 import type { Mercenary, Equipment, EquipSlot, Quest } from '../types'
 import { getEquipped, getSetBonuses, powerScore, findEquip } from '../data/equipment'
+import { StatAmount } from './StatAmount'
 
 const SLOT_LABEL: Record<EquipSlot, string> = {
   weapon: '무기', head: '머리', body: '몸통', accessory: '장신구',
@@ -44,13 +45,13 @@ export function EquipmentModal({ merc, guildInventory, currentQuest, onEquip, on
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3"
+      className="gm-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-3"
       style={{ background: 'rgba(0,0,0,0.75)' }}
       onClick={onClose}
     >
       <div
         className="gm-modal-frame gm-equipment-modal rounded-2xl overflow-y-auto"
-        style={{ background: '#1e2030', border: '1px solid rgba(255,255,255,0.1)', maxWidth: 480, width: '95vw', maxHeight: '85vh', padding: 20 }}
+        style={{ background: '#1e2030', border: '1px solid rgba(255,255,255,0.1)', maxWidth: 480, width: 'calc(var(--gm-width, 100vw) * 0.95)', maxHeight: 'calc(var(--gm-height, 100dvh) * 0.85)', padding: 20 }}
         onClick={e => e.stopPropagation()}
       >
         <div className="gm-panel-header flex justify-between items-start gap-3 mb-7">
@@ -85,10 +86,10 @@ export function EquipmentModal({ merc, guildInventory, currentQuest, onEquip, on
                 </div>
                 {item && (
                   <div className="mt-1 text-xs text-slate-400 flex gap-3 flex-wrap">
-                    {item.powerBonus > 0 && <span>전력+{item.powerBonus}</span>}
-                    {item.atkBonus > 0 && <span>공격+{item.atkBonus}</span>}
-                    {item.trapBonus > 0 && <span>함정+{item.trapBonus}</span>}
-                    {item.survBonus > 0 && <span>생존+{item.survBonus}</span>}
+                    {item.powerBonus > 0 && <StatAmount kind="power" amount={item.powerBonus} prefix="+" />}
+                    {item.atkBonus > 0 && <StatAmount kind="attack" amount={item.atkBonus} prefix="+" />}
+                    {item.trapBonus > 0 && <StatAmount kind="trap" amount={item.trapBonus} prefix="+" />}
+                    {item.survBonus > 0 && <StatAmount kind="survival" amount={item.survBonus} prefix="+" />}
                     {item.passive && <span className="text-purple-400">{item.passive.condition}</span>}
                   </div>
                 )}

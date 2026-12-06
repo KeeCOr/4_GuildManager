@@ -17,6 +17,17 @@ export interface SpecialBonusOffer {
   withheldConditionLoss: number
 }
 
+export function restorePendingBonusOffers(value: unknown): SpecialBonusOffer[] {
+  if (!Array.isArray(value)) return []
+  const numbers = ['cost', 'loyaltyGain', 'moraleGain', 'conditionRecovery', 'withheldLoyaltyLoss', 'withheldMoraleLoss', 'withheldConditionLoss'] as const
+  return value.filter((offer): offer is SpecialBonusOffer => !!offer &&
+    typeof offer.id === 'string' && typeof offer.questId === 'string' && typeof offer.questName === 'string' &&
+    typeof offer.performanceLabel === 'string' && ['noteworthy', 'remarkable', 'legendary'].includes(offer.performance) &&
+    Array.isArray(offer.participantIds) && offer.participantIds.every((id: unknown) => typeof id === 'string') &&
+    Array.isArray(offer.reasons) && offer.reasons.every((reason: unknown) => typeof reason === 'string') &&
+    numbers.every(key => typeof offer[key] === 'number' && Number.isFinite(offer[key]) && offer[key] >= 0))
+}
+
 export const MANUAL_BONUS_TIERS = [
   { id: 'encourage', label: '격려금', cost: 30, loyalty: 2, morale: 4, condition: 4 },
   { id: 'merit', label: '공로금', cost: 80, loyalty: 5, morale: 8, condition: 10 },

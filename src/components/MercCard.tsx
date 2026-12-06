@@ -5,6 +5,8 @@ import {
 import { combatPower, canTrap } from '../utils/power'
 import { gradeBg } from '../utils/format'
 import { CondBar } from './CondBar'
+import { ResourceAmount } from './ResourceAmount'
+import { StatAmount } from './StatAmount'
 
 interface MercCardProps {
   merc: Mercenary
@@ -61,10 +63,10 @@ export function MercCard({
             {matchElement && <span className="text-sm text-yellow-300 font-bold">✦일치</span>}
           </div>
           <div className="text-sm mt-0.5 flex items-center gap-2" style={{ color: 'rgba(150,140,100,0.8)' }}>
-            <span>⚔<span className="text-slate-300 font-semibold">{combatPower(merc)}</span></span>
+            <StatAmount kind="power" amount={combatPower(merc)} className="text-slate-300 font-semibold" />
             <span>💚<span className={merc.hp >= 70 ? 'text-emerald-400' : merc.hp >= 40 ? 'text-amber-400' : 'text-red-400'} style={{ fontWeight: 600 }}>{merc.hp}</span></span>
             {canTrap(merc) && merc.trap_disarm > 0 && (
-              <span className="text-purple-300">🔧<span className="font-semibold">{merc.trap_disarm}</span></span>
+              <StatAmount kind="trap" amount={merc.trap_disarm} className="text-purple-300 font-semibold" />
             )}
           </div>
           {showDetail && <div className="mt-1"><CondBar cond={merc.condition} /></div>}
@@ -74,7 +76,7 @@ export function MercCard({
             ? <div className="text-sm font-bold rounded px-1.5 py-0.5 text-white" style={{ background: 'rgba(14,165,233,0.4)', border: '1px solid rgba(14,165,233,0.6)' }}>⚔ 파견중</div>
             : isInjured
               ? <div className="text-sm font-bold rounded px-1.5 py-0.5 text-white" style={{ background: 'rgba(239,68,68,0.4)', border: '1px solid rgba(239,68,68,0.6)' }}>🤕 부상</div>
-              : <div className="text-sm font-bold text-amber-300">{MISSION_PAY_PER_DAY[merc.grade] ?? 15}G<span className="text-slate-600">/일</span></div>
+              : <div className="text-sm font-bold text-amber-300"><ResourceAmount kind="gold" amount={MISSION_PAY_PER_DAY[merc.grade] ?? 15} iconSize={14} /><span className="text-slate-600">/일</span></div>
           }
         </div>
       </div>

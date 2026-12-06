@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { guildAudio } from './guildAudio'
+import { createGuildTelemetry } from './telemetry/observe'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { initialMercenaries, ALL_QUESTS, generateMercenary, EXP_TO_NEXT, RACE_BONUS_DESC } from './data/mercenaries'
 import { EQUIPMENT_POOL, findEquip, getEquipped, getSetBonuses, powerScore, rollQuestDrop, generateMerchantStock, questTier } from './data/equipment'
 import { createDungeon, DUNGEON_TRIGGER_CHANCE, dungeonFloorDifficulty, dungeonFloorDeathRisk, dungeonFloorGold, dungeonFloorXp } from './data/dungeons'
@@ -11,14 +13,21 @@ import { EquipmentModal } from './components/EquipmentModal'
 import { MerchantPanel } from './components/MerchantPanel'
 import { DungeonPanel } from './components/DungeonPanel'
 import { ExpeditionPanel, ExpeditionLaunchModal } from './components/ExpeditionPanel'
+import { ResourceAmount } from './components/ResourceAmount'
+import { StatAmount } from './components/StatAmount'
 import { ToastContainer, useToast } from './components/Toast'
 import { useMerchant } from './hooks/useMerchant'
 import { useDungeon } from './hooks/useDungeon'
 import { getSprite } from './assets/Character/sprites'
 import { UI_ICONS } from './assets/uiIcons'
 import { deriveRoomAgents, getRoomActionLabel } from './utils/roomAgents'
-import { calcQuestFailureFamePenalty, limitSuccessfulQuestDeaths } from './utils/quest'
-import { applySpecialBonusStats, createSpecialBonusOffer, MANUAL_BONUS_TIERS } from './utils/specialBonus'
+import { getHirePortraitViewBox } from './utils/hirePortrait'
+import { SCENE_REF, ROOM_ZONES, EXTERIOR_ZONE, fitSceneToViewport, focusOriginFor } from './utils/sceneGeometry'
+import { clampScenePan, roomRoamRange } from './utils/sceneNavigation'
+import { calcQuestFailureFamePenalty, limitSuccessfulQuestDeaths, drawQuestPool, questOfferPurpose } from './utils/quest'
+import { applySpecialBonusStats, createSpecialBonusOffer, MANUAL_BONUS_TIERS, restorePendingBonusOffers } from './utils/specialBonus'
+import { persistSaveSlots } from './utils/saveStorage'
+import { condRecovery, previewSpecialBonus, previewInjuryRecovery, previewRevive, REVIVE_RESULT, INJURY_RECOVERY_THRESHOLD } from './utils/costPreview'
 import type { SpecialBonusOffer } from './utils/specialBonus'
 import { addQuestLoot, EMPTY_QUEST_MATERIALS, QUEST_MATERIAL_NAMES, rollQuestLoot } from './utils/questLoot'
 import type { QuestItem, QuestMaterialStock } from './utils/questLoot'
@@ -29,6 +38,18 @@ import sceneFrontProps from './assets/BG/props/front/scene-front-props.png'
 import type { Mercenary, Quest, ActiveQuest, GuildBuildings, CampaignState, Equipment, EquipSlot, MerchantState, ActiveDungeon, ActiveExpedition, ExpeditionResult, SaveSlotData, RoomId } from './types'
 import { getQuestReadinessComparison } from './utils/questReadiness'
 import { groupQuestResultLines } from './utils/questResultSections'
+import { LearningQuestPanel, ReceptionSpeech, ReceptionCueInline } from './components/LearningQuestPanel'
+import { getReceptionSpeech, getReceptionCue } from './utils/npcLearningGuide'
+import { LearningDispatchComparison } from './components/LearningDispatchComparison'
+import { LiveDispatchPreview } from './components/LiveDispatchPreview'
+import { ContractFollowupNotice } from './components/ContractFollowupNotice'
+import { createContractFollowup, restoreContractFollowup, resolveContractFollowup, commitContractFollowup, settleContractFollowup, followupBonusFor, completionToken } from './utils/contractFollowup'
+import type { ContractFollowupState } from './utils/contractFollowup'
+import { getRepeatDispatchDrain, REPEAT_DISPATCH_DRAIN } from './utils/contractRotation'
+import { GuildJourneyCue, ReturnReportStamp } from './presentation/GuildJourneyCue'
+import { getReturnPresentation, rememberReturn, getReturnSnapshot, departureParticipants } from './presentation/journeyPresentation'
+import type { JourneyCue, ReturnPresentation } from './presentation/journeyPresentation'
+import { advanceLearningProgress, createLearningProgress, restoreLearningProgress, getLearningQuest, learningCompletedCount, snapshotLearningParty } from './utils/learningQuests'
 
 // ── Display helpers ────────────────────────────────────────────────────────
 
@@ -37,11 +58,17 @@ const CLASS_ICONS: Record<string, string> = { 전사: '⚔️', 궁수: '🏹', 
 const GRADE_STARS: Record<string, string> = { S: '★★★★★', A: '★★★★', B: '★★★', C: '★★', D: '★' }
 const ROOM_NAMES: RoomId[] = ['길드마스터룸', '훈련소', '식당']
 type SceneFocusId = RoomId | '외부'
-const SCENE_FOCUS: Record<SceneFocusId, { label: string; scale: number; origin: string }> = {
-  '길드마스터룸': { label: '길드마스터룸', scale: 1.72, origin: '72% 27%' },
-  '훈련소': { label: '훈련소', scale: 1.72, origin: '72% 55%' },
-  '식당': { label: '식당', scale: 1.72, origin: '73% 82%' },
-  '외부': { label: '외부 진입로', scale: 1.55, origin: '22% 74%' },
+// Focus targets are world rects; the camera origin is derived from the shared scene fit.
+const SCENE_FOCUS: Record<SceneFocusId, { label: string; scale: number }> = {
+  '길드마스터룸': { label: '길드마스터룸', scale: 1.72 },
+  '훈련소': { label: '훈련소', scale: 1.72 },
+  '식당': { label: '식당', scale: 1.72 },
+  '외부': { label: '외부 진입로', scale: 1.55 },
+}
+const ROOM_LABEL_STYLE: Record<RoomId, { icon: string; color: string; border: string }> = {
+  '길드마스터룸': { icon: '👑', color: 'rgba(200,170,255,0.95)', border: 'rgba(160,110,255,0.55)' },
+  '훈련소': { icon: '⚔️', color: 'rgba(255,155,90,0.95)', border: 'rgba(220,100,50,0.55)' },
+  '식당': { icon: '🍖', color: 'rgba(80,230,125,0.95)', border: 'rgba(60,200,100,0.55)' },
 }
 const SCENE_MIN_ZOOM = 1
 const SCENE_MAX_ZOOM = 2.35
@@ -237,48 +264,7 @@ const upgradeCost = (id: keyof GuildBuildings, currentLevel: number): number => 
   return Math.round(bases[id] * Math.pow(2, currentLevel))
 }
 
-// ── 퀘스트 풀 ────────────────────────────────────────────────────────────
-// 홀 레벨에 따라 표시 퀘스트 수 결정: Lv1=3, Lv2=5, Lv3=7, Lv4=10
-// 길드 레벨에 따라 등장 가능 최대 난이도 제한
-//   Lv1(0~29명성)   : ≤120  → 쥐사냥·야간경비·상인호위
-//   Lv2(30~79)      : ≤210  → +도둑단·광산함정
-//   Lv3(80~179)     : ≤330  → +밀수단·귀족저택
-//   Lv4(180~349)    : ≤560  → +던전탐사·북방약탈자
-//   Lv5(350+)       : 제한없음 → +드래곤토벌
-const GUILD_MAX_QUEST_DIFF = [120, 210, 330, 560, 9999] as const
-
-function drawQuestPool(hallLevel: number, activeQuestIds: string[], fame: number, completedQuestIds: string[] = []): string[] {
-  const count = [5, 7, 9, 12][Math.min(hallLevel - 1, 3)]
-  const guildLv  = computeGuildLevel(fame)
-  const maxDiff  = GUILD_MAX_QUEST_DIFF[Math.min(guildLv - 1, 4)]
-  const nextDiff = guildLv < 5 ? GUILD_MAX_QUEST_DIFF[guildLv] : 9999
-  // 이전 티어 상한 (Lv1이면 0 = 하위 없음)
-  const prevDiff = guildLv >= 2 ? GUILD_MAX_QUEST_DIFF[guildLv - 2] : 0
-
-  const avail = ALL_QUESTS.filter(q => {
-    if (activeQuestIds.includes(q.id)) return false
-    // 선행 퀘스트 미완료 시 숨김
-    if (q.requiredQuestId && !completedQuestIds.includes(q.requiredQuestId)) return false
-    return true
-  })
-
-  // 현재 티어: 길드 레벨에 맞는 난이도 범위 (항상 등장)
-  const currentTier = avail.filter(q => q.difficulty > prevDiff && q.difficulty <= maxDiff)
-
-  // 상위 티어: 20% 확률로 도전 의뢰 등장
-  const nextTier = avail
-    .filter(q => q.difficulty > maxDiff && q.difficulty <= nextDiff)
-    .filter(() => Math.random() < 0.20)
-
-  // 하위 티어: 30% 확률로 육성용 쉬운 의뢰 등장 (약한 용병 훈련용)
-  const lowerTier = prevDiff > 0
-    ? avail.filter(q => q.difficulty <= prevDiff).filter(() => Math.random() < 0.30)
-    : []
-
-  const candidates = [...currentTier, ...nextTier, ...lowerTier].sort(() => Math.random() - 0.5)
-  return candidates.slice(0, count).map(q => q.id)
-}
-
+// 의뢰 목록 구성은 utils/quest.ts의 공통 생성기를 사용한다.
 // ── 방 업그레이드 ──────────────────────────────────────────────────────────
 const ROOM_UPGRADE_COSTS: Record<string, readonly [number, number]> = {
   '길드마스터룸': [500, 1200],
@@ -326,7 +312,6 @@ const rollRecruitLevel = (buildings: GuildBuildings) => {
   const range = recruitLevelRange(buildings)
   return range.min + Math.floor(Math.random() * (range.max - range.min + 1))
 }
-const condRecovery    = (infLv: number)      => [0, 8, 15, 25, 40][infLv] ?? 0
 const xpMultiplier    = (trainLv: number)    => [1.0, 1.3, 1.7, 2.2][trainLv - 1] ?? 1.0
 
 // ── Real-time quest duration ───────────────────────────────────────────────
@@ -419,7 +404,7 @@ function MercCard({
       role="button"
       tabIndex={0}
       onKeyDown={e => e.key === 'Enter' && onClick()}
-      className="w-full rounded-xl text-left transition-all select-none"
+      className="gm-merc-card w-full rounded-xl text-left transition-all select-none"
       style={{ padding: '8px 10px', cursor: isDraggable ? 'grab' : 'pointer', opacity: isDragging ? 0.4 : 1, background: bg, border: `1px solid ${border}` }}
     >
       <div className="flex items-center gap-2">
@@ -429,13 +414,13 @@ function MercCard({
         </div>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1 flex-wrap">
-            <span className="text-sm font-bold text-white truncate">{merc.name}</span>
+            <span className="gm-merc-name text-sm font-bold text-white">{merc.name}</span>
             <span className={`text-sm font-bold px-1 rounded ${gradeBg(merc.grade)} text-white`}>{GRADE_STARS[merc.grade]}</span>
             <span className="text-sm text-slate-500">Lv{merc.level}</span>
             <span className={`text-sm font-bold ${ELEMENT_COLOR[merc.element]}`}>{ELEMENT_ICON[merc.element]}</span>
             {matchElement && <span className="text-sm text-yellow-300 font-bold">✦일치</span>}
           </div>
-          <div className="text-sm mt-0.5 flex items-center gap-2" style={{ color: 'rgba(150,140,100,0.8)' }}>
+          <div className="text-sm mt-0.5 flex flex-wrap items-center gap-2" style={{ color: 'rgba(150,140,100,0.8)' }}>
             <span>⚔<span className="text-slate-300 font-semibold">{combatPower(merc)}</span></span>
             <span>💚<span className={merc.hp >= 70 ? 'text-emerald-400' : merc.hp >= 40 ? 'text-amber-400' : 'text-red-400'} style={{ fontWeight: 600 }}>{merc.hp}</span></span>
             {canTrap(merc) && merc.trap_disarm > 0 && (
@@ -458,7 +443,7 @@ function MercCard({
             ? <div className="text-sm font-bold rounded px-1.5 py-0.5 text-white" style={{ background: 'rgba(14,165,233,0.4)', border: '1px solid rgba(14,165,233,0.6)' }}>⚔ 파견중</div>
             : isInjured
               ? <div className="text-sm font-bold rounded px-1.5 py-0.5 text-white" style={{ background: 'rgba(239,68,68,0.4)', border: '1px solid rgba(239,68,68,0.6)' }}>🤕 부상</div>
-              : <div className="text-sm font-bold text-amber-300">{MISSION_PAY_PER_DAY[merc.grade] ?? 4}G<span className="text-slate-600">/일</span></div>
+              : <div className="text-sm font-bold text-amber-300"><ResourceAmount kind="gold" amount={MISSION_PAY_PER_DAY[merc.grade] ?? 4} iconSize={14} /><span className="text-slate-600">/일</span></div>
           }
           {merc.condition < 10 && <div className="text-xs font-bold rounded px-1 py-0.5" style={{ background: 'rgba(239,68,68,0.4)', color: '#fca5a5' }}>⛔파견불가</div>}
           {merc.age >= 30 && <div className="text-xs" style={{ color: 'rgba(180,140,80,0.7)' }}>{merc.age}세</div>}
@@ -651,25 +636,19 @@ function calcMercDeathRisk(quest: Quest, merc: Mercenary, party: Mercenary[]): n
   return Math.min(0.98, Math.max(0.01, risk))
 }
 
-// ── Save System ────────────────────────────────────────────────────────────
-
-const SAVE_KEY = 'sma_guild_saves'
-const NUM_SAVE_SLOTS = 3
-
-function loadAllSaveSlots(): (SaveSlotData | null)[] {
-  try {
-    const raw = localStorage.getItem(SAVE_KEY)
-    if (!raw) return Array(NUM_SAVE_SLOTS).fill(null)
-    const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed : Array(NUM_SAVE_SLOTS).fill(null)
-  } catch {
-    return Array(NUM_SAVE_SLOTS).fill(null)
-  }
+function getLiveDispatchRisk(quest: Quest, party: Mercenary[]): { success: number; maxDeath: number; highestRiskNames: string[] } {
+  const success = calcSuccessRate(quest, party.map(m => m.id), party)
+  const deaths = party.map(m => calcMercDeathRisk(quest, m, party))
+  if (deaths.length === 0 || !deaths.every(Number.isFinite)) return { success, maxDeath: NaN, highestRiskNames: [] }
+  const maxDeath = Math.max(...deaths)
+  return { success, maxDeath, highestRiskNames: party.filter((_, i) => deaths[i] === maxDeath).map(m => m.name) }
 }
+
+// ── Save System ────────────────────────────────────────────────────────────
 
 // ── Main App ───────────────────────────────────────────────────────────────
 
-function App() {
+function App({ initialSaveSlots }: { initialSaveSlots: (SaveSlotData | null)[] }) {
   // ── Toast ─────────────────────────────────────────
   const { toasts, showToast, removeToast } = useToast()
 
@@ -698,11 +677,29 @@ function App() {
   const [selectedMercDetail, setSelectedMercDetail] = useState<Mercenary | null>(null)
   const [activeTab, setActiveTab] = useState<'quests' | 'buildings'>('quests')
   const [showTutorial, setShowTutorial] = useState(true)
-  const [tutorialStep, setTutorialStep] = useState(0)
+  const [learningProgress, setLearningProgress] = useState(createLearningProgress)
+  const [contractFollowup, setContractFollowup] = useState(() => createContractFollowup())
+  const followupRef = useRef(contractFollowup)
+  followupRef.current = contractFollowup
+  const telemetryRef = useRef<ReturnType<typeof createGuildTelemetry> | null>(null)
+  if (!telemetryRef.current) telemetryRef.current = createGuildTelemetry(ALL_QUESTS.map(q => q.id), Object.keys(BUILDING_INFO))
+  useEffect(() => { telemetryRef.current!.flush() }, [activeQuests, state, buildings])
+  const claimedCompletions = useRef(new Set<string>())
+  const updateContractFollowup = (next: ContractFollowupState) => {
+    followupRef.current = next
+    setContractFollowup(next)
+  }
+  const claimCompletion = (aq: ActiveQuest) => {
+    const key = completionToken(aq)
+    if (claimedCompletions.current.has(key)) return false
+    claimedCompletions.current.add(key)
+    if (claimedCompletions.current.size > 128) claimedCompletions.current.delete(claimedCompletions.current.values().next().value!)
+    return true
+  }
   const [activeHint, setActiveHint] = useState<typeof HINT_STEPS[0] | null>(null)
   const shownHintsRef = useRef<Set<string>>(loadShownHints())
   const [draggingMercId, setDraggingMercId] = useState<string | null>(null)
-  const [selectedRoomId, setSelectedRoomId] = useState<RoomId | null>('식당')
+  const [selectedRoomId, setSelectedRoomId] = useState<RoomId | null>(null)
   const [dropTargetRoom, setDropTargetRoom] = useState<RoomId | null>(null)
   const [sceneFocusId, setSceneFocusId] = useState<SceneFocusId | null>(null)
   const [manualSceneCamera, setManualSceneCamera] = useState<{ scale: number; origin: string } | null>(null)
@@ -713,75 +710,58 @@ function App() {
   const [showSoulOverflowModal, setShowSoulOverflowModal] = useState(false)
   const [battleResults, setBattleResults] = useState<Array<{ questName: string; success: boolean; lines: string[] }>>([])
   const [battleResultPage, setBattleResultPage] = useState(0)
+  const [journeyCue, setJourneyCue] = useState<JourneyCue | null>(null)
+  const journeySeq = useRef(0)
+  const startJourney = (cue: Omit<JourneyCue, 'id'>) => setJourneyCue({ ...cue, id: ++journeySeq.current })
+  const showReturn = (r: ReturnPresentation) => startJourney({ kind: 'return', tone: r.tone, participants: r.participants })
+  const clearJourney = useCallback((id: number) => setJourneyCue(c => (c && c.id === id ? null : c)), [])
   const [completedQuestIds, setCompletedQuestIds] = useState<string[]>([])
   const [showStoryModal, setShowStoryModal] = useState(false)
   const [storyContent, setStoryContent] = useState<{ questName: string; chainName: string; title: string; lines: string[] } | null>(null)
-  const [saveSlots, setSaveSlots] = useState<(SaveSlotData | null)[]>(loadAllSaveSlots)
-  const [scale, setScale] = useState(() => Math.min(window.innerWidth / 1600, window.innerHeight / 900))
+  const [saveSlots, setSaveSlots] = useState<(SaveSlotData | null)[]>(initialSaveSlots)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const saveInFlight = useRef(false)
+  const [viewport, setViewport] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }))
+  const scale = 1 // UI stays readable; scene camera zoom is independent.
   const [zoomDelta, setZoomDelta] = useState(0)
+  const uiZoom = Math.max(0.75, Math.min(1.5, scale + zoomDelta))
   const [previewArrival, setPreviewArrival] = useState<Mercenary | null>(null)
   const [roomMercPreview, setRoomMercPreview] = useState<Mercenary | null>(null)
-  const [buildingWidth, setBuildingWidth] = useState<number>(() => {
-    try { const v = localStorage.getItem('gm_buildingWidth'); return v ? Number(v) : 58 } catch { return 58 }
-  })
-  const buildingResizeRef = useRef<{ startX: number; startWidth: number } | null>(null)
   const sceneTouchRef = useRef<{ distance: number; centerX: number; centerY: number } | null>(null)
-  const handleBuildingResizeStart = (e: React.MouseEvent) => {
-    e.preventDefault()
-    buildingResizeRef.current = { startX: e.clientX, startWidth: buildingWidth }
-    const onMove = (ev: MouseEvent) => {
-      if (!buildingResizeRef.current) return
-      const dx = ev.clientX - buildingResizeRef.current.startX
-      const effectiveScale = Math.max(0.5, Math.min(1.5, scale + zoomDelta))
-      const pctDelta = (dx / effectiveScale / 1600) * 100
-      setBuildingWidth(w => Math.min(75, Math.max(35, buildingResizeRef.current!.startWidth - pctDelta)))
-    }
-    const onUp = () => {
-      buildingResizeRef.current = null
-      window.removeEventListener('mousemove', onMove)
-      window.removeEventListener('mouseup', onUp)
-    }
-    window.addEventListener('mousemove', onMove)
-    window.addEventListener('mouseup', onUp)
-  }
-  // ── Room overlay insets (% of building area) — drag-adjustable ───────────
-  const [roomInsets, setRoomInsets] = useState<{ top: number; left: number; right: number; bottom: number }>(() => {
-    try { const v = localStorage.getItem('gm_roomInsets'); return v ? JSON.parse(v) : { top: 4, left: 9, right: 11, bottom: 1 } } catch { return { top: 4, left: 9, right: 11, bottom: 1 } }
-  })
-  const roomResizeRef = useRef<{ edge: 'top'|'left'|'right'|'bottom'; startPos: number; startVal: number } | null>(null)
-  const handleRoomEdgeDrag = (edge: 'top'|'left'|'right'|'bottom') => (e: React.MouseEvent) => {
-    e.preventDefault()
-    e.stopPropagation()
-    const isVertical = edge === 'top' || edge === 'bottom'
-    roomResizeRef.current = { edge, startPos: isVertical ? e.clientY : e.clientX, startVal: roomInsets[edge] }
-    const onMove = (ev: MouseEvent) => {
-      if (!roomResizeRef.current) return
-      const effectiveScale = Math.max(0.5, Math.min(1.5, scale + zoomDelta))
-      const dim = isVertical ? 900 : 1600
-      const delta = ((isVertical ? ev.clientY : ev.clientX) - roomResizeRef.current.startPos) / effectiveScale / dim * 100
-      const signed = (edge === 'top' || edge === 'left') ? delta : -delta
-      setRoomInsets(prev => ({ ...prev, [edge]: Math.max(0, Math.min(30, roomResizeRef.current!.startVal + signed)) }))
-    }
-    const onUp = () => {
-      roomResizeRef.current = null
-      window.removeEventListener('mousemove', onMove)
-      window.removeEventListener('mouseup', onUp)
-    }
-    window.addEventListener('mousemove', onMove)
-    window.addEventListener('mouseup', onUp)
-  }
+  const sceneViewportRef = useRef<HTMLDivElement | null>(null)
+  const [scenePan, setScenePan] = useState({ x: 0, y: 0 })
+  const [isScenePanning, setIsScenePanning] = useState(false)
+  const scenePanDrag = useRef<{ id: number; x: number; y: number; start: { x: number; y: number }; moved: boolean } | null>(null)
+  const suppressSceneClick = useRef(false)
+  const [sceneSize, setSceneSize] = useState({ width: 0, height: 0 })
+  useEffect(() => {
+    const el = sceneViewportRef.current
+    if (!el) return
+    const update = () => setSceneSize(prev => prev.width === el.clientWidth && prev.height === el.clientHeight ? prev : { width: el.clientWidth, height: el.clientHeight })
+    const observer = new ResizeObserver(update)
+    observer.observe(el)
+    update()
+    return () => observer.disconnect()
+  }, [])
+  const sceneFit = useMemo(() => fitSceneToViewport(sceneSize.width, sceneSize.height), [sceneSize.width, sceneSize.height])
 
   useEffect(() => {
-    try { localStorage.setItem('gm_buildingWidth', String(buildingWidth)) } catch { /* ignore */ }
-  }, [buildingWidth])
-  useEffect(() => {
-    try { localStorage.setItem('gm_roomInsets', JSON.stringify(roomInsets)) } catch { /* ignore */ }
-  }, [roomInsets])
-
-  useEffect(() => {
-    const update = () => setScale(Math.min(window.innerWidth / 1600, window.innerHeight / 900))
+    const update = () => setViewport({ width: window.innerWidth, height: window.innerHeight })
     window.addEventListener('resize', update)
     return () => window.removeEventListener('resize', update)
+  }, [])
+  useEffect(() => {
+    const shell = document.querySelector<HTMLElement>('.gm-game-shell')
+    const hud = shell?.querySelector<HTMLElement>('.gm-hud')
+    const toolbar = shell?.querySelector<HTMLElement>('.gm-toolbar')
+    if (!shell || !hud || !toolbar) return
+    const update = () => shell.style.setProperty('--gm-content-top', `${hud.offsetHeight + toolbar.offsetHeight}px`)
+    const observer = new ResizeObserver(update)
+    observer.observe(hud)
+    observer.observe(toolbar)
+    update()
+    return () => observer.disconnect()
   }, [])
   const [questPool, setQuestPool] = useState<string[]>(() => drawQuestPool(1, [], 5))
   const [roomLevels, setRoomLevels] = useState<Record<string, number>>({ 길드마스터룸: 1, 훈련소: 1, 식당: 1 })
@@ -849,11 +829,12 @@ function App() {
         : room === '훈련소'
         ? occupants.length > 0 ? '훈련 중' : '훈련 대기'
         : occupants.length > 0 ? '음식 판매 중' : '판매 인력 필요'
+      const dailyIncome = room === '식당' ? calcDiningSalesIncome(roomLv, occupants, state.morale) : null
       const action = room === '길드마스터룸'
         ? `배치 효과: ${ROOM_EFFECTS[room].desc[roomLv - 1]}`
         : room === '훈련소'
         ? `오늘 훈련 가능: ${Math.min(occupants.length, cap)}/${cap}명`
-        : `음식 판매 예상: +${calcDiningSalesIncome(roomLv, occupants, state.morale)}G/일`
+        : '음식 판매 예상'
       const subAction = room === '식당'
         ? `판매 담당 ${Math.min(occupants.length, diningSalesCapacity(roomLv))}/${diningSalesCapacity(roomLv)}명 · 고용 한도 ${activeMercCount}/${cap}명`
         : ''
@@ -865,40 +846,115 @@ function App() {
         : occupants.length < diningSalesCapacity(roomLv)
         ? `판매 담당을 ${diningSalesCapacity(roomLv) - occupants.length}명 더 배치하면 일일 수익이 오릅니다.`
         : '판매 인력이 충분합니다. 남는 용병은 훈련소나 퀘스트에 보내세요.'
-      return { room, roomLv, occupants, cap, nextCost, canUpgrade, blocked, status, badge, action, subAction, nextEffect, recommendation }
+      return { room, roomLv, occupants, cap, nextCost, canUpgrade, blocked, status, badge, action, dailyIncome, subAction, nextEffect, recommendation }
     })
   }, [activeMercCount, mercs, pendingMercIds, roomLevels, state.fame, state.morale])
   const selectedRoomOperation = useMemo(
     () => roomOperations.find(r => r.room === selectedRoomId) ?? null,
     [roomOperations, selectedRoomId]
   )
-  const sceneFocus = sceneFocusId ? SCENE_FOCUS[sceneFocusId] : null
+  const sceneFocus = sceneFocusId
+    ? { ...SCENE_FOCUS[sceneFocusId], origin: focusOriginFor(sceneFit, sceneFocusId === '외부' ? EXTERIOR_ZONE : ROOM_ZONES[sceneFocusId], sceneSize.width || 1, sceneSize.height || 1) }
+    : null
   const roomAgents = useMemo(
-    () => deriveRoomAgents(mercs, pendingMercIds),
+    () => {
+      const agents = deriveRoomAgents(mercs, pendingMercIds)
+      return agents.map(agent => ({ ...agent, roam: roomRoamRange(agent.merc.room, agent.slot, agents.filter(a => a.merc.room === agent.merc.room).map(a => a.slot)) }))
+    },
     [mercs, pendingMercIds]
   )
   const guildRank = useMemo(() => getGuildRank(state.fame), [state.fame])
-  const tutorialMissions = useMemo(() => ([
-    { id: 'room', text: '방을 눌러 역할 확인', done: selectedRoomId !== null },
-    { id: 'dining', text: '식당에 용병 배치', done: mercs.some(m => m.room === '식당' && m.status === '대기중') },
-    { id: 'questOpen', text: '퀘스트 관리 열기', done: showQuestModal || activeQuests.length > 0 },
-    { id: 'assign', text: '퀘스트에 용병 배치', done: Object.values(pendingAssign).some(slots => slots.some(Boolean)) || activeQuests.length > 0 },
-    { id: 'launch', text: '첫 파견 보내기', done: activeQuests.length > 0 || completedQuestIds.length > 0 },
-    { id: 'grow', text: '명성 30 달성', done: state.fame >= 30 },
-  ]), [activeQuests.length, completedQuestIds.length, mercs, pendingAssign, selectedRoomId, showQuestModal, state.fame])
-  const tutorialDoneCount = tutorialMissions.filter(m => m.done).length
+  const currentLearningQuest = getLearningQuest(learningProgress)
+  useEffect(() => {
+    if (Object.values(pendingAssign).some(slots => slots.some(Boolean))) {
+      setLearningProgress(prev => advanceLearningProgress(prev, { type: 'partyPrepared' }))
+    }
+  }, [pendingAssign])
+  useEffect(() => {
+    const inspected = selectedMercDetail ?? roomMercPreview
+    if (!inspected || showTutorial) return
+    setLearningProgress(prev => {
+      const viewed = advanceLearningProgress(prev, { type: 'rosterViewed' })
+      return inspected.status !== '파견중' ? advanceLearningProgress(viewed, { type: 'conditionReviewed' }) : viewed
+    })
+  }, [selectedMercDetail?.id, roomMercPreview?.id, showTutorial])
+  // Opening a real roster/contract surface replaces the welcome so actual detail clicks count.
+  useEffect(() => {
+    if (showMercModal || showQuestModal) setShowTutorial(false)
+  }, [showMercModal, showQuestModal])
+
+  // Navigation only: each target closes the other learning surfaces so roster/contract/result never stack.
+  const handleLearningAction = (action: string) => {
+    if (action === 'openRoster') {
+      setShowQuestModal(false)
+      setShowLogModal(false)
+      setSelectedMercDetail(null)
+      setRoomMercPreview(null)
+      setShowMercModal(true)
+    } else if (action === 'openResult' && learningProgress.result) {
+      const snapshot = learningProgress.result
+      const index = battleResults.findIndex(page => page.questName === snapshot.questName && page.success === snapshot.success && JSON.stringify(page.lines) === JSON.stringify(snapshot.lines))
+      if (index < 0) setBattleResults(prev => [...prev, { questName: snapshot.questName, success: snapshot.success, lines: [...snapshot.lines] }])
+      setBattleResultPage(index < 0 ? battleResults.length : index)
+      setShowMercModal(false)
+      setShowQuestModal(false)
+      setShowLogModal(true)
+    } else {
+      setShowMercModal(false)
+      setShowLogModal(false)
+      setShowQuestModal(true)
+    }
+  }
   const sceneCamera = manualSceneCamera
     ? { ...manualSceneCamera, label: '사용자 확대' }
     : sceneFocus
       ? sceneFocus
       : { scale: 1, origin: 'center center', label: '' }
-  const isSceneZoomed = sceneCamera.scale > SCENE_RESET_ZOOM
+  const sceneCameraRef = useRef(sceneCamera)
+  sceneCameraRef.current = sceneCamera
+  const isSceneZoomed = sceneCamera.scale > SCENE_RESET_ZOOM || Math.abs(scenePan.x) > 1 || Math.abs(scenePan.y) > 1
+  useEffect(() => {
+    setScenePan(prev => {
+      const next = clampScenePan(prev, sceneFit, sceneSize, sceneCamera)
+      return Math.abs(next.x - prev.x) < 0.001 && Math.abs(next.y - prev.y) < 0.001 ? prev : next
+    })
+  }, [sceneFit, sceneSize, sceneCamera.scale, sceneCamera.origin])
+  const handleScenePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    suppressSceneClick.current = false
+    if (!e.isPrimary || e.button !== 0 || showTutorial || showQuestModal || showMercModal || showSaveModal || showLogModal || previewArrival || roomMercPreview) return
+    if ((e.target as Element).closest('button:not(.gm-exterior-zone), [role="button"], input, select, textarea, a, summary, .gm-room-control')) return
+    scenePanDrag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, start: scenePan, moved: false }
+  }
+  const handleScenePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = scenePanDrag.current
+    if (!drag || drag.id !== e.pointerId) return
+    if (e.pointerType !== 'touch' && (e.buttons & 1) === 0) {
+      scenePanDrag.current = null; setIsScenePanning(false); return
+    }
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y
+    if (!drag.moved && Math.hypot(dx, dy) < 5) return
+    if (!drag.moved) { drag.moved = true; e.currentTarget.setPointerCapture(e.pointerId); setIsScenePanning(true) }
+    suppressSceneClick.current = true
+    e.preventDefault()
+    const next = clampScenePan({ x: drag.start.x + dx, y: drag.start.y + dy }, sceneFit, sceneSize, sceneCamera)
+    setScenePan(prev => next.x === prev.x && next.y === prev.y ? prev : next)
+  }
+  const handleScenePointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    // Touch implicit capture transfers from a room surface to the viewport on the first move.
+    if (e.type === 'lostpointercapture' && e.target !== e.currentTarget) return
+    if (scenePanDrag.current?.id !== e.pointerId) return
+    scenePanDrag.current = null; setIsScenePanning(false)
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
+    if (e.type === 'pointercancel' || e.type === 'lostpointercapture') suppressSceneClick.current = false
+  }
   const focusRoom = (room: RoomId) => {
+    setScenePan({ x: 0, y: 0 })
     setSelectedRoomId(room)
     setManualSceneCamera(null)
     setSceneFocusId(room)
   }
   const resetSceneCamera = () => {
+    setScenePan({ x: 0, y: 0 })
     setManualSceneCamera(null)
     setSceneFocusId(null)
   }
@@ -908,16 +964,19 @@ function App() {
     const rect = target.getBoundingClientRect()
     const x = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100))
     const y = Math.max(0, Math.min(100, ((clientY - rect.top) / rect.height) * 100))
-    const currentScale = manualSceneCamera?.scale ?? sceneFocus?.scale ?? 1
+    const currentScale = sceneCameraRef.current.scale
     const nextScale = Math.max(SCENE_MIN_ZOOM, Math.min(SCENE_MAX_ZOOM, currentScale + delta))
     if (nextScale <= SCENE_RESET_ZOOM) {
+      sceneCameraRef.current = { scale: 1, origin: 'center center', label: '' }
       resetSceneCamera()
       return
     }
     setSceneFocusId(null)
+    sceneCameraRef.current = { scale: nextScale, origin: `${x.toFixed(1)}% ${y.toFixed(1)}%`, label: '사용자 확대' }
     setManualSceneCamera({ scale: nextScale, origin: `${x.toFixed(1)}% ${y.toFixed(1)}%` })
   }, [manualSceneCamera?.scale, sceneFocus?.scale])
   const handleSceneWheel = useCallback((e: React.WheelEvent<HTMLDivElement>) => {
+    if ((e.target as Element).closest('.gm-room-control')) return
     if (showQuestModal || showMercModal || previewArrival || roomMercPreview || showSaveModal || showLogModal || showTutorial) return
     e.preventDefault()
     const sensitivity = e.ctrlKey ? 0.006 : 0.0018
@@ -932,6 +991,7 @@ function App() {
     return { centerX, centerY, distance }
   }
   const handleSceneTouchStart = useCallback((e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length > 1) { scenePanDrag.current = null; setIsScenePanning(false) }
     if (e.touches.length !== 2) {
       sceneTouchRef.current = null
       return
@@ -994,27 +1054,27 @@ function App() {
 
   // 용병 고용 힌트: 인트로 닫힌 후 첫 도착 용병 확인 시
   useEffect(() => {
-    if (!showTutorial && gateArrivals.length > 0) showHint('hire')
-  }, [showTutorial, gateArrivals.length, showHint])
+    if (!showTutorial && !currentLearningQuest && gateArrivals.length > 0) showHint('hire')
+  }, [showTutorial, !!currentLearningQuest, gateArrivals.length, showHint])
 
   // 퀘스트 힌트: 계약 관리 패널 처음 열 때
   useEffect(() => {
-    if (showQuestModal) showHint('quest')
-  }, [showQuestModal, showHint])
+    if (showQuestModal && !currentLearningQuest) showHint('quest')
+  }, [showQuestModal, !!currentLearningQuest, showHint])
 
   // 자원 관리 힌트: Day 2로 넘어갈 때
   useEffect(() => {
-    if (state.day >= 2) showHint('economy')
-  }, [state.day, showHint])
+    if (state.day >= 2 && !currentLearningQuest) showHint('economy')
+  }, [state.day, !!currentLearningQuest, showHint])
 
   // 성장 힌트: 첫 퀘스트 성공 후
   useEffect(() => {
-    if (questLog.some(l => l.startsWith('✅'))) showHint('growth')
-  }, [questLog, showHint])
+    if (!currentLearningQuest && questLog.some(l => l.startsWith('✅'))) showHint('growth')
+  }, [questLog, !!currentLearningQuest, showHint])
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') resetSceneCamera()
+      if (e.key === 'Escape' && !e.defaultPrevented) resetSceneCamera()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
@@ -1195,7 +1255,7 @@ function App() {
       .filter(([qid]) => qid !== quest.id)
       .flatMap(([, slots]) => slots.filter(Boolean)))
     const candidates = mercs
-      .filter(m => m.status === '대기중' && !deployedMercIds.has(m.id) && !alreadyPending.has(m.id) && m.condition >= 10)
+      .filter(m => m.status === '대기중' && !deployedMercIds.has(m.id) && !alreadyPending.has(m.id) && m.condition - getRepeatDispatchDrain(m, state.day) >= 10)
       .map(m => {
         const elementScore = m.element === quest.element ? 35 : elementRelation(m.element, quest.element) === 'advantage' ? 24 : elementRelation(m.element, quest.element) === 'disadvantage' ? -12 : 0
         const trapScore = quest.trapFocus && canTrap(m) ? 28 + Math.round((m.trap_disarm + eqTrap(m)) * 0.15) : 0
@@ -1236,18 +1296,29 @@ function App() {
 
     const assignedMercs = slots.map(id => mercs.find(m => m.id === id)).filter(Boolean) as Mercenary[]
     // 컨디션 10 미만 → 파견 불가
-    const tooTired = assignedMercs.filter(m => m.condition < 10)
+    const tooTired = assignedMercs.filter(m => m.condition - getRepeatDispatchDrain(m, state.day) < 10)
     if (tooTired.length > 0) {
-      log(`⛔ ${tooTired.map(m => m.name).join(', ')} — 컨디션 10 미만으로 파견 불가. 회복시키세요.`)
+      log(`⛔ ${tooTired.map(m => m.name).join(', ')} — 연속 파견 소모 적용 후 컨디션 10 미만. 교대하거나 회복시키세요.`)
       return
     }
     const durationMs = calcQuestDurationMs(quest, assignedMercs)
     const completesAt = Date.now() + durationMs
     const mins = Math.round(durationMs / 60000)
     const timeStr = mins >= 60 ? `${Math.floor(mins / 60)}시간 ${mins % 60}분` : `${mins}분`
-    const newAQ: ActiveQuest = { questId, assignedMercIds: slots, completesAt, durationMs }
+    const dispatchId = crypto.randomUUID()
+    const newAQ: ActiveQuest = { questId, assignedMercIds: slots, completesAt, durationMs, dispatchId }
+    updateContractFollowup(commitContractFollowup(followupRef.current, questId, dispatchId))
+    setLearningProgress(prev => advanceLearningProgress(prev, { type: 'dispatched', questId, participantIds: slots, partySnapshot: snapshotLearningParty(assignedMercs) }))
+    guildAudio.play('dispatch')
     setActiveQuests(prev => [...prev, newAQ])
-    setMercs(prev => prev.map(m => slots.includes(m.id) ? { ...m, status: '파견중' } : m))
+    telemetryRef.current!.dispatch(newAQ)
+    startJourney({ kind: 'depart', tone: 'safe', participants: departureParticipants(assignedMercs) })
+    setShowQuestModal(false)
+    const repeatDispatches = assignedMercs.filter(m => getRepeatDispatchDrain(m, state.day) > 0)
+    setMercs(prev => prev.map(m => slots.includes(m.id)
+      ? { ...m, status: '파견중', condition: m.condition - getRepeatDispatchDrain(m, state.day), lastContractDay: state.day }
+      : m))
+    if (repeatDispatches.length > 0) log(`연속 파견 · ${repeatDispatches.map(m => m.name).join(', ')} 컨디션 -${REPEAT_DISPATCH_DRAIN}`)
     setPendingAssign(prev => { const n = { ...prev }; delete n[questId]; return n })
     setNextMoraleDropAt(Date.now() + MORALE_DROP_INTERVAL_MS)
     log(`[${quest.name}] 파견 출발! (${timeStr} 소요, ${slots.length}명)`)
@@ -1276,7 +1347,7 @@ function App() {
       return
     }
     setMercs(prev => prev.map(m => m.id === mercId
-      ? { ...m, status: '부상', hp: 10, condition: 10, favorability: Math.max(0, m.favorability - 20), reviveCount: (m.reviveCount ?? 0) + 1 }
+      ? { ...m, status: REVIVE_RESULT.status, hp: REVIVE_RESULT.hp, condition: REVIVE_RESULT.condition, favorability: Math.max(0, m.favorability - REVIVE_RESULT.favorabilityLoss), reviveCount: (m.reviveCount ?? 0) + 1 }
       : m))
     log(`✨ ${merc.name} 부활! (-${cost}G, 성공률 ${chance}%) — 다음 소생은 더 어렵고 비싸집니다.`)
   }
@@ -1374,6 +1445,7 @@ function App() {
     const aq = activeQuests.find(a => a.questId === questId)
     if (!aq) return
     if (state.crystals < 1) { log('💎 수정 부족 — 즉시 완료 불가'); return }
+    if (!claimCompletion(aq)) return
     const quest = ALL_QUESTS.find(q => q.id === questId)!
     let g = state.gold, fame = state.fame, morale = state.morale
     let nextMercs = [...mercs]
@@ -1389,6 +1461,11 @@ function App() {
     })
     const assignedMercs = aq.assignedMercIds.map(id => nextMercs.find(m => m.id === id)).filter(Boolean) as Mercenary[]
     const success = Math.random() < calcSuccessRate(quest, aq.assignedMercIds, nextMercs) / 100
+    const support = settleContractFollowup(followupRef.current, questId, aq.dispatchId, success)
+    const consequence = resolveContractFollowup(support.state, questId, success)
+    updateContractFollowup(consequence.state)
+    g += support.bonusGold
+    questLines.push(...support.lines, ...consequence.lines)
 
     if (success) {
       questSuccessCount++
@@ -1553,8 +1630,13 @@ function App() {
     setMercs(nextMercs)
     setState(prev => ({ ...prev, gold: Math.max(0, g), fame: Math.max(0, fame), morale, crystals: prev.crystals - 1 + questDeaths }))
     setActiveQuests(prev => prev.filter(a => a.questId !== questId))
+    telemetryRef.current!.resolve(aq, 'instant', success, Math.max(0, g) - state.gold, questDeaths)
     setQuestLog(prev => [...prev, success ? `✅ [${quest.name}] 즉시완료 성공!` : `❌ [${quest.name}] 즉시완료 실패!`, ...questLines].slice(-20))
+    const instantReturn = getReturnPresentation(mercs, nextMercs, aq.assignedMercIds, success)
+    guildAudio.play(newPage.success && instantReturn?.tone === 'safe' ? 'success' : 'failure')
+    if (instantReturn) { rememberReturn(newPage, instantReturn); showReturn(instantReturn) }
     setBattleResults(prev => [...prev, newPage])
+    setLearningProgress(prev => advanceLearningProgress(prev, { type: 'questFinished', result: { questId, questName: quest.name, success, lines: questLines } }))
     setBattleResultPage(newPageIdx)
     setShowLogModal(true)
     if (questSuccessCount > 0) setQuestsCompletedToday(prev => prev + questSuccessCount)
@@ -1568,7 +1650,11 @@ function App() {
     }
   }
 
-  const saveGame = (slotIdx: number) => {
+  const saveGame = async (slotIdx: number) => {
+    if (saveInFlight.current) return
+    saveInFlight.current = true
+    setSaving(true)
+    setSaveError(null)
     const data: SaveSlotData = {
       name: `Day ${state.day}`,
       day: state.day,
@@ -1578,20 +1664,32 @@ function App() {
       questLog, gateArrivals, nextArrivalTime, nextMoraleDropAt,
       questPool, roomLevels, completedQuestIds,
       guildInventory, questMaterials, questItems, merchantState, activeDungeon,
-      activeExpedition, expeditionNextAt,
+      activeExpedition, expeditionNextAt, pendingBonusOffers, learningProgress, contractFollowup,
     }
-    setSaveSlots(prev => {
-      const next = [...prev]
+    try {
+      const next = [...saveSlots]
       next[slotIdx] = data
-      localStorage.setItem(SAVE_KEY, JSON.stringify(next))
-      return next
-    })
-    log(`슬롯 ${slotIdx + 1}에 저장 완료! (Day ${state.day})`)
+      let storage: Storage | undefined
+      try { storage = window.localStorage } catch { /* Desktop persistence does not require localStorage. */ }
+      await persistSaveSlots(next, window.gmDesktopSaves, storage)
+      setSaveSlots(next)
+      log(`슬롯 ${slotIdx + 1}에 저장 완료! (Day ${state.day})`)
+      showToast(`슬롯 ${slotIdx + 1} 저장 완료`)
+    } catch {
+      const message = '저장 실패 — 저장 공간과 접근 권한을 확인하고 다시 시도하세요.'
+      setSaveError(message)
+      showToast(message, 'error')
+    } finally {
+      saveInFlight.current = false
+      setSaving(false)
+    }
   }
 
   const loadGame = (slotIdx: number) => {
+    if (saveInFlight.current) return
     const data = saveSlots[slotIdx]
     if (!data) return
+    setSaveError(null)
     setMercs(data.mercs.map(m => {
       const migrated = (m.room === '대장간' as string || m.room === '숙소' as string) ? { ...m, room: '식당' as const } : m
       const legacy = migrated as any
@@ -1621,6 +1719,16 @@ function App() {
     setActiveDungeon(data.activeDungeon ?? null)
     setActiveExpedition(data.activeExpedition ?? null)
     setExpeditionNextAt(data.expeditionNextAt ?? 0)
+    setPendingBonusOffers(restorePendingBonusOffers(data.pendingBonusOffers))
+    setLearningProgress(restoreLearningProgress(data.learningProgress))
+    updateContractFollowup(restoreContractFollowup(data.contractFollowup, loadedCompleted))
+    claimedCompletions.current.clear()
+    telemetryRef.current!.reset()
+    setSelectedMercDetail(null)
+    setManualBonusMercId(null)
+    setBattleResults([])
+    setJourneyCue(null)
+    setShowLogModal(false)
     setPendingAssign({})
     setSelectedMercId(null)
     setShowSaveModal(false)
@@ -1668,6 +1776,7 @@ function App() {
     if (state.gold < cost) { log(`금화 부족: ${BUILDING_INFO[id].name} 건설 불가 (${cost}G 필요)`); return }
     setState(prev => ({ ...prev, gold: prev.gold - cost }))
     setBuildings(prev => ({ ...prev, [id]: prev[id] + 1 }))
+    telemetryRef.current!.upgrade(id, cost, currentLv + 1)
     const isNew = currentLv === 0
     log(`${BUILDING_INFO[id].name} ${isNew ? '건설' : `Lv${currentLv}→Lv${currentLv + 1} 업그레이드`}! -${cost}G`)
   }
@@ -1708,7 +1817,7 @@ function App() {
       const recov = m.status === '부상' ? Math.max(1, recovery - 2) : recovery + baseRecov
       const rawCond = Math.min(100, m.condition + recov)
       const newCond = Math.max(roomFloor, rawCond)
-      const newStatus = m.status === '부상' && newCond >= 60 ? '대기중' : m.status
+      const newStatus = m.status === '부상' && newCond >= INJURY_RECOVERY_THRESHOLD ? '대기중' : m.status
       const hpRecov = m.status === '부상' ? (5 + buildings.infirmary * 5) : (m.hp < 100 ? 2 : 0)
       const newHp = Math.min(100, m.hp + hpRecov)
       return { ...m, condition: newCond, status: newStatus, hp: newHp }
@@ -1853,7 +1962,7 @@ function App() {
       log(`⚔ 원정 완료! ${rank}위/${total}팀 — 보상 준비 완료`)
     }
 
-    const completed = activeQuests.filter(aq => aq.completesAt <= now)
+    const completed = activeQuests.filter(aq => aq.completesAt <= now && !claimedCompletions.current.has(completionToken(aq)))
     if (completed.length === 0) return
 
     let g = state.gold, fame = state.fame, morale = state.morale
@@ -1861,11 +1970,14 @@ function App() {
     const logs: string[] = []
     const perQuestPages: Array<{ questName: string; success: boolean; lines: string[] }> = []
     const batchBonusOffers: SpecialBonusOffer[] = []
+    const batchReturns: ReturnPresentation[] = []
     let questSuccessCount = 0
     let batchDeaths = 0
 
     for (const aq of completed) {
+      if (!claimCompletion(aq)) continue
       const quest = ALL_QUESTS.find(q => q.id === aq.questId)!
+      const goldBeforeQuest = Math.max(0, g), deathsBeforeQuest = batchDeaths
       const questLines: string[] = []
       questLines.push(`👹 몬스터 편성: ${getMonsterEncounter(quest).label}`)
 
@@ -1876,6 +1988,11 @@ function App() {
       })
       const assignedMercs = aq.assignedMercIds.map(id => nextMercs.find(m => m.id === id)).filter(Boolean) as Mercenary[]
       const success = Math.random() < calcSuccessRate(quest, aq.assignedMercIds, nextMercs) / 100
+      const support = settleContractFollowup(followupRef.current, aq.questId, aq.dispatchId, success)
+      const consequence = resolveContractFollowup(support.state, aq.questId, success)
+      updateContractFollowup(consequence.state)
+      g += support.bonusGold
+      questLines.push(...support.lines, ...consequence.lines)
 
       if (success) {
         questSuccessCount++
@@ -2035,7 +2152,11 @@ function App() {
         participantIds: aq.assignedMercIds, notableReasons: loot.notableReasons,
       }))
       logs.push(success ? `✅ [${quest.name}] 성공!` : `❌ [${quest.name}] 실패!`, ...questLines)
-      perQuestPages.push({ questName: quest.name, success, lines: questLines })
+      const completedPage = { questName: quest.name, success, lines: questLines }
+      perQuestPages.push(completedPage)
+      const completedReturn = getReturnPresentation(mercs, nextMercs, aq.assignedMercIds, success)
+      if (completedReturn) { rememberReturn(completedPage, completedReturn); batchReturns.push(completedReturn) }
+      telemetryRef.current!.resolve(aq, 'timed', success, Math.max(0, g) - goldBeforeQuest, batchDeaths - deathsBeforeQuest)
     }
 
     if (questSuccessCount > 0) {
@@ -2062,13 +2183,21 @@ function App() {
     setState(prev => ({ ...prev, day: state.day, gold: Math.max(0, g), fame: Math.max(0, fame), morale, crystals: (prev.crystals ?? 0) + batchDeaths }))
     setActiveQuests(prev => prev.filter(aq => aq.completesAt > now))
     setQuestLog(prev => [...prev, ...logs].slice(-20))
+    if (perQuestPages.length) guildAudio.play(perQuestPages.every(p => p.success && getReturnSnapshot(p)?.tone === 'safe') ? 'success' : 'failure')
+    if (batchReturns.length) showReturn(batchReturns[0])
     setBattleResults(prev => [...prev, ...perQuestPages])
+    setLearningProgress(prev => completed.reduce((progress, aq) => {
+      const quest = ALL_QUESTS.find(q => q.id === aq.questId)
+      const page = quest && perQuestPages.find(p => p.questName === quest.name)
+      return page ? advanceLearningProgress(progress, { type: 'questFinished', result: { questId: aq.questId, ...page } }) : progress
+    }, prev))
     setPendingBonusOffers(prev => [...prev, ...batchBonusOffers])
     setBattleResultPage(firstNewPage)
     setShowLogModal(true)
     if (questSuccessCount > 0) setQuestsCompletedToday(prev => prev + questSuccessCount)
     if (batchDeaths > 0) setDeathsToday(prev => prev + batchDeaths)
-    setCompletedQuestIds(prev => [...new Set([...prev, ...completed.map(aq => aq.questId)])])
+    const successfulCompletedIds = completed.filter(aq => perQuestPages.some(p => p.questName === ALL_QUESTS.find(q => q.id === aq.questId)?.name && p.success)).map(aq => aq.questId)
+    setCompletedQuestIds(prev => [...new Set([...prev, ...successfulCompletedIds])])
     // 스토리 퀘스트 완료 시 — 성공한 것만 스토리 표시
     for (const aq of newlyCompletedIds) {
       const q = ALL_QUESTS.find(x => x.id === aq.questId)
@@ -2172,12 +2301,12 @@ function App() {
   // ── JSX ─────────────────────────────────────────
 
   return (
-    <div style={{ width: '100vw', height: '100vh', background: '#000', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-    <div className="text-slate-100 flex flex-col" style={{ width: 1600, height: 900, transform: `scale(${Math.max(0.5, Math.min(1.5, scale + zoomDelta))})`, transformOrigin: 'center center', background: '#08080f', overflow: 'hidden', flexShrink: 0 }}>
+    <div className="gm-game-viewport">
+    <div className="gm-game-shell text-slate-100 flex flex-col" style={{ width: viewport.width / uiZoom, height: viewport.height / uiZoom, transform: `scale(${uiZoom})`, transformOrigin: 'top left', '--gm-width': `${viewport.width / uiZoom}px`, '--gm-height': `${viewport.height / uiZoom}px` } as React.CSSProperties}>
 
       {/* Save/Load Modal */}
       {showSaveModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4"
+        <div className="gm-dialog-backdrop fixed inset-0 flex items-center justify-center bg-black/85 p-4" style={{ zIndex: 80 }}
           onClick={() => setShowSaveModal(false)}>
           <div className="w-full max-w-md rounded-2xl p-6" style={{ background: '#13131f', border: '1px solid rgba(251,191,36,0.25)' }}
             onClick={e => e.stopPropagation()}>
@@ -2185,10 +2314,11 @@ function App() {
               <h2 className="text-base font-bold text-white">💾 저장 / 불러오기</h2>
               <button onClick={() => setShowSaveModal(false)} className="text-slate-400 hover:text-white text-lg">×</button>
             </div>
+            {saveError && <p role="alert" className="text-sm text-red-300 mb-3 break-words">{saveError}</p>}
             <div className="space-y-3">
               {saveSlots.map((slot, idx) => (
                 <div key={idx} className="rounded-xl p-3" style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)' }}>
-                  <div className="flex items-center justify-between mb-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                     <div>
                       <p className="text-sm font-bold text-white">슬롯 {idx + 1}</p>
                       {slot ? (
@@ -2201,14 +2331,14 @@ function App() {
                     </div>
                     <div className="flex gap-1.5">
                       <button
-                        onClick={() => saveGame(idx)}
+                        onClick={() => void saveGame(idx)} disabled={saving}
                         className="rounded-lg px-3 py-1.5 text-sm font-bold text-white transition hover:brightness-110"
                         style={{ background: 'linear-gradient(135deg,#b45309,#d97706)' }}>
                         저장
                       </button>
                       {slot && (
                         <button
-                          onClick={() => loadGame(idx)}
+                          onClick={() => loadGame(idx)} disabled={saving}
                           className="rounded-lg px-3 py-1.5 text-sm font-bold text-white transition hover:brightness-110"
                           style={{ background: 'linear-gradient(135deg,#1d4ed8,#3b82f6)' }}>
                           불러오기
@@ -2217,9 +2347,9 @@ function App() {
                     </div>
                   </div>
                   {slot && (
-                    <div className="flex gap-2 text-sm text-slate-500">
+                    <div className="flex flex-wrap gap-2 text-sm text-slate-500">
                       <span>🏅 명성 {slot.campaignState.fame}</span>
-                      <span>💰 {slot.campaignState.gold}G</span>
+                      <ResourceAmount kind="gold" amount={slot.campaignState.gold} />
                       <span>⚔️ 파견 {slot.activeQuests.length}건</span>
                     </div>
                   )}
@@ -2230,150 +2360,51 @@ function App() {
         </div>
       )}
 
-      {/* ── 오프닝 인트로 모달 (세계관 + 목표) ── */}
+      {/* ── 오프닝: 접수 담당 NPC 환영 + 실전 시작 (세계관·목표는 선택 펼침) ── */}
       {showTutorial && (() => {
-        const step = INTRO_STEPS[tutorialStep]
-        const isLast = tutorialStep === INTRO_STEPS.length - 1
+        const welcomeQuest = currentLearningQuest
+        const fresh = learningCompletedCount(learningProgress) === 0
+        const speech = getReceptionSpeech(learningProgress)
         return (
-          <div className="fixed z-50 p-0" style={{ left: 8, top: 100, width: 300 }}>
-            <div className="w-full rounded-2xl overflow-hidden flex flex-col"
-              style={{ background: 'rgba(10,8,22,0.97)', border: '1px solid rgba(120,80,200,0.45)', boxShadow: '0 0 40px rgba(60,30,140,0.35)', maxHeight: 'calc(100vh - 72px)' }}>
-
-              {/* Progress dots */}
-              <div className="flex justify-center gap-2 pt-4 pb-1 flex-shrink-0">
-                {INTRO_STEPS.map((_, i) => (
-                  <div key={i} className="rounded-full transition-all duration-300"
-                    style={{ width: i === tutorialStep ? 20 : 6, height: 6,
-                      background: i <= tutorialStep ? 'linear-gradient(90deg,#7c3aed,#a855f7)' : 'rgba(255,255,255,0.12)' }} />
-                ))}
+          <div role="dialog" aria-modal="false" aria-labelledby="gm-welcome-title" className="gm-intro fixed z-50 p-0" style={{ left: 8, top: 100, width: 300 }}>
+            <div className="gm-float-card w-full overflow-hidden flex flex-col"
+              style={{ border: '1px solid rgba(155,121,66,0.5)', borderRadius: 4, maxHeight: 'calc(var(--gm-height) - 72px)' }}>
+              <div className="gm-panel-titlebar flex items-center justify-between gap-2 px-3 py-2 flex-shrink-0">
+                <h2 id="gm-welcome-title" className="text-sm font-bold text-amber-100">{fresh ? '아이언홀드 길드 접수처' : '접수 담당 안내'}</h2>
+                <button onClick={() => setShowTutorial(false)} aria-label="안내 닫기"
+                  className="text-amber-200 text-lg leading-none px-2 flex-shrink-0">×</button>
               </div>
-
-              {/* Header */}
-              <div className="flex items-center justify-between px-6 pt-3 pb-3 flex-shrink-0">
-                <div className="flex items-center gap-3">
-                  <span className="text-4xl leading-none">{step.icon}</span>
-                  <div>
-                    <span className="text-sm font-bold px-2 py-0.5 rounded-full"
-                      style={{ background: 'rgba(120,80,200,0.25)', color: '#c4b5fd', border: '1px solid rgba(120,80,200,0.4)' }}>
-                      {step.tag}
-                    </span>
-                    <h2 className="text-base font-bold text-white mt-1">{step.title}</h2>
-                  </div>
-                </div>
-                <button onClick={() => setShowTutorial(false)}
-                  className="text-slate-600 hover:text-slate-400 text-xl leading-none flex-shrink-0 ml-4">×</button>
-              </div>
-
-              {/* Body */}
-              <div className="px-6 pb-2 overflow-y-auto flex-1 space-y-3">
-                <div className="rounded-xl p-4 space-y-2"
-                  style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)' }}>
-                  {step.body.map((line, i) => (
-                    <p key={i} className="text-sm leading-relaxed" style={{ color: 'rgba(200,190,170,0.85)' }}>{line}</p>
-                  ))}
-                </div>
-                {step.tips.length > 0 && (
-                  <div className="space-y-1.5">
-                    {step.tips.map((tip, i) => (
-                      <div key={i} className="flex items-start gap-2 rounded-lg px-3 py-2"
-                        style={{ background: 'rgba(120,80,200,0.08)', border: '1px solid rgba(120,80,200,0.15)' }}>
-                        <span className="text-purple-400 font-bold flex-shrink-0 text-sm">›</span>
-                        <p className="text-sm" style={{ color: 'rgba(190,180,210,0.85)' }}>{tip}</p>
-                      </div>
+              <div className="px-3 py-3 overflow-y-auto flex-1 space-y-3 text-sm">
+                <ReceptionSpeech mood={speech.mood}
+                  line={fresh ? '어서 오세요, 길드장님! 이 낡은 건물이 이제 당신의 용병단이에요. 긴 설명보다 직접 해 보는 게 빨라요. 먼저 용병 한 명을 같이 살펴봐요.' : `다시 오셨군요. ${speech.line}`}
+                  next={speech.next} />
+                <details className="border-t border-stone-600/40 pt-2">
+                  <summary className="cursor-pointer text-xs text-stone-300 py-1">세계관과 운영 목표 (선택)</summary>
+                  <div className="mt-2 space-y-3">
+                    {INTRO_STEPS.map(step => (
+                      <section key={step.tag} aria-label={step.tag} className="space-y-1.5">
+                        <h3 className="text-sm font-bold text-amber-100"><span aria-hidden="true">{step.icon}</span> {step.title}</h3>
+                        {step.body.map((line, i) => <p key={i} className="text-xs leading-relaxed text-stone-300">{line}</p>)}
+                        {step.tips.map((tip, i) => <p key={`t${i}`} className="text-xs text-stone-300">› {tip}</p>)}
+                      </section>
                     ))}
                   </div>
-                )}
+                </details>
               </div>
-
-              {/* Footer */}
-              <div className="flex gap-2 px-6 py-4 flex-shrink-0"
-                style={{ borderTop: '1px solid rgba(255,255,255,0.06)' }}>
-                {tutorialStep > 0 && (
-                  <button onClick={() => setTutorialStep(s => s - 1)}
-                    className="rounded-xl px-4 py-2.5 text-sm font-bold transition hover:brightness-125"
-                    style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)', color: 'rgba(160,150,180,0.8)' }}>
-                    ← 이전
-                  </button>
-                )}
-                <button onClick={() => setShowTutorial(false)}
-                  className="rounded-xl px-4 py-2.5 text-sm font-bold transition hover:brightness-125"
-                  style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', color: 'rgba(100,100,100,0.5)' }}>
-                  건너뛰기
-                </button>
+              <div className="flex flex-wrap gap-2 px-3 py-3 flex-shrink-0" style={{ borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+                <button onClick={() => setShowTutorial(false)} className="gm-button-muted px-3 py-2 text-sm text-stone-300">나중에 할게요</button>
                 <div className="flex-1" />
-                {!isLast ? (
-                  <button onClick={() => setTutorialStep(s => s + 1)}
-                    className="rounded-xl px-6 py-2.5 text-sm font-bold text-white transition hover:brightness-110 active:scale-95"
-                    style={{ background: 'linear-gradient(135deg,#5b21b6,#7c3aed)', boxShadow: '0 0 16px rgba(124,58,237,0.35)' }}>
-                    다음 →
-                  </button>
-                ) : (
-                  <button onClick={() => { setShowTutorial(false); setTutorialStep(0); setShowQuestModal(true) }}
-                    className="rounded-xl px-6 py-2.5 text-sm font-bold text-white transition hover:brightness-110 active:scale-95"
-                    style={{ background: 'linear-gradient(135deg,#b45309,#d97706)', boxShadow: '0 0 16px rgba(217,119,6,0.35)' }}>
-                    🏰 길드 운영 시작!
-                  </button>
-                )}
+                {welcomeQuest
+                  ? <button onClick={() => { setShowTutorial(false); handleLearningAction(welcomeQuest.action) }} className="gm-button-chrome px-4 py-2 text-sm font-bold text-amber-100">{welcomeQuest.cta}</button>
+                  : <button onClick={() => setShowTutorial(false)} className="gm-button-chrome px-4 py-2 text-sm font-bold text-amber-100">길드 운영 계속</button>}
               </div>
             </div>
           </div>
         )
       })()}
 
-      {!showTutorial && tutorialDoneCount < tutorialMissions.length && (
-        <div className="fixed z-20 rounded-xl overflow-hidden gm-float-card"
-          style={{ left: 10, top: 100, width: 260, border: '1px solid rgba(251,191,36,0.2)' }}>
-          <div className="gm-panel-titlebar px-3 py-2">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-extrabold tracking-widest text-amber-100">길드 운영 가이드</p>
-              <span className="text-xs font-bold text-amber-300">{tutorialDoneCount}/{tutorialMissions.length}</span>
-            </div>
-          </div>
-          <div className="p-3 space-y-1.5">
-            {tutorialMissions.map(m => (
-              <div key={m.id} className="flex items-center gap-2 rounded-lg px-2 py-1.5"
-                style={{ background: m.done ? 'rgba(34,197,94,0.1)' : 'rgba(255,255,255,0.035)', border: `1px solid ${m.done ? 'rgba(34,197,94,0.22)' : 'rgba(255,255,255,0.06)'}` }}>
-                <span className="text-xs font-extrabold" style={{ color: m.done ? '#86efac' : 'rgba(251,191,36,0.78)' }}>{m.done ? '✓' : '•'}</span>
-                <span className="text-xs font-semibold" style={{ color: m.done ? 'rgba(209,250,229,0.88)' : 'rgba(226,232,240,0.78)' }}>{m.text}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* ── 일일 목표 카드 (우측 플로팅) ── */}
-      {(() => {
-        const allGoals = [
-          { id: 'g1', text: '퀘스트 1건 완료', progress: questsCompletedToday, target: 1, reward: '100G +1💎' },
-          { id: 'g2', text: '퀘스트 3건 완료', progress: questsCompletedToday, target: 3, reward: '200G +5명성 +2💎' },
-          { id: 'g3', text: '오늘 사망 없음', progress: deathsToday === 0 ? 1 : 0, target: 1, reward: '300G +10명성 +2💎' },
-        ]
-        return (
-          <div className="fixed z-20 rounded-xl overflow-hidden gm-float-card"
-            style={{ right: 8, top: 56, width: 172 }}>
-            <div className="gm-panel-titlebar px-2.5 py-1.5">
-              <p className="text-xs font-bold" style={{ color: 'rgba(251,191,36,0.8)' }}>🎯 일일 목표</p>
-            </div>
-            <div className="px-2.5 py-1.5 space-y-1.5">
-              {allGoals.map(goal => {
-                const done = goalsClaimed.has(goal.id) || (goal.id === 'g3' ? deathsToday === 0 && goalsClaimed.has('g3') : questsCompletedToday >= goal.target && goalsClaimed.has(goal.id))
-                const pct = Math.min(100, goal.id === 'g3' ? (deathsToday === 0 ? 100 : 0) : Math.round(goal.progress / goal.target * 100))
-                return (
-                  <div key={goal.id}>
-                    <div className="flex items-center justify-between mb-0.5">
-                      <span className="text-xs" style={{ color: done ? 'rgba(134,239,172,0.9)' : 'rgba(180,170,150,0.7)' }}>{done ? '✓ ' : ''}{goal.text}</span>
-                    </div>
-                    <div className="h-1 rounded-full overflow-hidden mb-0.5" style={{ background: 'rgba(255,255,255,0.06)' }}>
-                      <div className="h-full rounded-full transition-all" style={{ width: `${pct}%`, background: done ? '#22c55e' : 'rgba(251,191,36,0.6)' }} />
-                    </div>
-                    <p className="text-xs" style={{ color: 'rgba(251,191,36,0.55)' }}>{goal.reward}</p>
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-        )
-      })()}
+      {/* Floating guide yields to inline coaching while a roster/contract/result surface is open. */}
+      {!showTutorial && <LearningQuestPanel progress={learningProgress} onAction={handleLearningAction} suppressed={showMercModal || showQuestModal || showLogModal} />}
 
       {/* ── 플레이 힌트 카드 (우하단 플로팅) ── */}
       {activeHint && (
@@ -2408,7 +2439,7 @@ function App() {
       )}
 
       {/* ── Header ───────────────────────────────────── */}
-      <header className="sticky top-0 z-40 flex items-center gap-3 px-4 border-b backdrop-blur-xl"
+      <header className="gm-hud sticky top-0 z-40 flex items-center gap-3 px-4 border-b backdrop-blur-xl"
         style={{ background: 'rgba(14,9,4,0.97)', borderColor: 'rgba(180,130,50,0.25)', height: 48 }}>
         {/* 타이틀 */}
         <div className="flex items-center gap-2 flex-shrink-0">
@@ -2444,14 +2475,14 @@ function App() {
         {/* 자원 스탯 그룹 — 우측 정렬 */}
         <div className="ml-auto flex items-center gap-1">
           {[
-            { id: 'day', iconSrc: UI_ICONS.timer, v: `Day ${state.day}`, c: 'text-cyan-300', bg: 'rgba(34,211,238,0.08)', border: 'rgba(34,211,238,0.15)' },
-            { id: 'gold', iconSrc: UI_ICONS.gold, v: `${state.gold}G`, c: 'text-amber-300', bg: 'rgba(251,191,36,0.08)', border: 'rgba(251,191,36,0.18)' },
-            { id: 'fame', iconSrc: UI_ICONS.fame, v: `${state.fame}`, c: 'text-fuchsia-300', bg: 'rgba(217,70,239,0.08)', border: 'rgba(217,70,239,0.15)' },
-            { id: 'crystal', iconSrc: UI_ICONS.crystal, v: `${state.crystals ?? 0}`, c: 'text-violet-300', bg: 'rgba(139,92,246,0.08)', border: 'rgba(139,92,246,0.25)' },
-            { id: 'mercs', icon: '👥', v: `${activeMercCount}/${maxHireCap(roomLevels['식당'] ?? 1)}`, c: activeMercCount >= maxHireCap(roomLevels['식당'] ?? 1) ? 'text-red-400' : 'text-slate-300', bg: 'rgba(255,255,255,0.04)', border: activeMercCount >= maxHireCap(roomLevels['식당'] ?? 1) ? 'rgba(239,68,68,0.3)' : 'rgba(255,255,255,0.08)' },
-          ].map(({ id, icon, iconSrc, v, c, bg, border }) => (
+            { id: 'day', iconSrc: UI_ICONS.timer, v: `Day ${state.day}`, label: `Day ${state.day}`, c: 'text-cyan-300', bg: 'rgba(34,211,238,0.08)', border: 'rgba(34,211,238,0.15)' },
+            { id: 'gold', iconSrc: UI_ICONS.gold, v: `${state.gold}`, label: `금화 ${state.gold}`, c: 'text-amber-300', bg: 'rgba(251,191,36,0.08)', border: 'rgba(251,191,36,0.18)' },
+            { id: 'fame', iconSrc: UI_ICONS.fame, v: `${state.fame}`, label: `명성 ${state.fame}`, c: 'text-fuchsia-300', bg: 'rgba(217,70,239,0.08)', border: 'rgba(217,70,239,0.15)' },
+            { id: 'crystal', iconSrc: UI_ICONS.crystal, v: `${state.crystals ?? 0}`, label: `수정 ${state.crystals ?? 0}`, c: 'text-violet-300', bg: 'rgba(139,92,246,0.08)', border: 'rgba(139,92,246,0.25)' },
+            { id: 'mercs', icon: '👥', v: `${activeMercCount}/${maxHireCap(roomLevels['식당'] ?? 1)}`, label: `용병 ${activeMercCount}/${maxHireCap(roomLevels['식당'] ?? 1)}`, c: activeMercCount >= maxHireCap(roomLevels['식당'] ?? 1) ? 'text-red-400' : 'text-slate-300', bg: 'rgba(255,255,255,0.04)', border: activeMercCount >= maxHireCap(roomLevels['식당'] ?? 1) ? 'rgba(239,68,68,0.3)' : 'rgba(255,255,255,0.08)' },
+          ].map(({ id, icon, iconSrc, v, label, c, bg, border }) => (
             <div key={id} className="gm-resource-pill flex items-center gap-1 rounded-md px-1.5 py-1"
-              style={{ borderColor: border, backgroundColor: bg }}>
+              style={{ borderColor: border, backgroundColor: bg }} aria-label={label}>
               {iconSrc
                 ? <img src={iconSrc} alt="" className="h-4 w-4 object-contain" draggable={false} />
                 : <span className="text-sm leading-none">{icon}</span>}
@@ -2463,12 +2494,12 @@ function App() {
         {/* 우측 유틸 버튼 */}
         <div className="flex items-center gap-1 flex-shrink-0">
           <div className="flex items-center rounded-md overflow-hidden" style={{ border: '1px solid rgba(255,255,255,0.08)' }}>
-            <button onClick={() => setZoomDelta(d => Math.max(-0.4, d - 0.1))}
+            <button onClick={() => setZoomDelta(d => Math.max(-0.25, d - 0.1))}
               className="px-1.5 py-1 text-sm font-bold transition hover:brightness-125"
               style={{ background: 'rgba(255,255,255,0.04)', color: 'rgba(160,160,160,0.8)', borderRight: '1px solid rgba(255,255,255,0.06)' }}>
               −
             </button>
-            <span className="px-1.5 text-xs" style={{ color: 'rgba(140,140,140,0.6)' }}>{Math.round((scale + zoomDelta) * 100)}%</span>
+            <span className="px-1.5 text-xs" style={{ color: 'rgba(140,140,140,0.6)' }}>{Math.round(uiZoom * 100)}%</span>
             <button onClick={() => setZoomDelta(d => Math.min(0.5, d + 0.1))}
               className="px-1.5 py-1 text-sm font-bold transition hover:brightness-125"
               style={{ background: 'rgba(255,255,255,0.04)', color: 'rgba(160,160,160,0.8)', borderLeft: '1px solid rgba(255,255,255,0.06)' }}>
@@ -2488,44 +2519,8 @@ function App() {
         </div>
       </header>
 
-      {/* ── Scene ─────────────────────────────────────── */}
-      <div
-        className="relative overflow-hidden flex-1"
-        data-scene-viewport="true"
-        onWheel={handleSceneWheel}
-        onTouchStart={handleSceneTouchStart}
-        onTouchMove={handleSceneTouchMove}
-        onTouchEnd={handleSceneTouchEnd}
-        onTouchCancel={handleSceneTouchEnd}
-        style={{ minHeight: 0, touchAction: 'none' }}
-      >
-        <div className="absolute inset-0 gm-scene-camera pointer-events-none" style={{
-          transform: `scale(${sceneCamera.scale})`,
-          transformOrigin: sceneCamera.origin,
-        }}>
-        {/* Background Image */}
-        <div className="absolute inset-0" style={{
-          backgroundImage: `url(${bgBase})`,
-          backgroundSize: 'cover',
-          backgroundPosition: 'center top',
-        }} />
-        {/* 좌측 외부(외경) 어둡게, 우측 내부 살짝 어둡게 */}
-        <div className="absolute inset-0 pointer-events-none" style={{
-          background: 'linear-gradient(90deg, rgba(0,0,0,0.28) 0%, rgba(0,0,0,0.05) 42%, rgba(0,0,0,0.18) 100%)'
-        }} />
-        {/* 상단 및 하단 그라데이션 — UI 가독성 */}
-        <div className="absolute inset-x-0 top-0 pointer-events-none" style={{ height: 60, background: 'linear-gradient(180deg,rgba(0,0,0,0.5) 0%,transparent 100%)' }} />
-        <div className="absolute inset-x-0 bottom-0 pointer-events-none" style={{ height: 80, background: 'linear-gradient(0deg,rgba(0,0,0,0.55) 0%,transparent 100%)' }} />
-
-        <button
-          onClick={() => setSceneFocusId('외부')}
-          className={`absolute rounded-2xl transition-all ${sceneFocusId === '외부' ? 'opacity-100' : 'opacity-0 hover:opacity-100'}`}
-          style={{ left: '2%', top: '20%', width: '38%', height: '72%', zIndex: 6, border: '1px solid rgba(251,191,36,0.18)', background: 'rgba(251,191,36,0.035)', cursor: 'zoom-in' }}
-          title="외부 진입로 확대"
-        />
-
         {/* ── Top-left buttons ── */}
-        <div className="absolute flex gap-1.5 rounded-2xl px-2 py-2 gm-float-card" style={{ left: 10, top: 8, zIndex: 42 }}>
+        <div className="gm-toolbar absolute flex gap-1.5 rounded-2xl px-2 py-2 gm-float-card" style={{ left: 10, top: 8, zIndex: 42 }}>
           <button onClick={() => setShowQuestModal(true)}
             className="gm-button-chrome rounded-lg px-3 py-1.5 text-sm font-bold text-white transition-all relative">
             📜 계약 관리
@@ -2551,738 +2546,119 @@ function App() {
             📋 결과{battleResults.length > 0 && <span className="ml-1 text-xs opacity-60">{battleResults.length}</span>}
           </button>
           <button onClick={refreshArrivals}
-            className="gm-button-muted rounded-lg px-3 py-1.5 text-sm font-semibold transition-all"
+            className="gm-button-muted inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-sm font-semibold transition-all"
             style={{
               color: state.gold >= ARRIVAL_REFRESH_COST ? 'rgba(255,210,80,0.9)' : 'rgba(100,75,25,0.4)',
             }}>
-            🔄 용병 ({ARRIVAL_REFRESH_COST}G)
+            <span>🔄 용병</span>
+            <ResourceAmount kind="gold" amount={ARRIVAL_REFRESH_COST} iconSize={14} />
           </button>
           <button onClick={premiumRefreshArrivals}
-            className="gm-button-muted rounded-lg px-3 py-1.5 text-sm font-semibold transition-all"
+            className="gm-button-muted inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-sm font-semibold transition-all"
             style={{
               color: (state.crystals ?? 0) >= PREMIUM_REFRESH_COST ? 'rgba(196,181,253,0.95)' : 'rgba(80,60,120,0.4)',
             }}>
-            💎 고급 ({PREMIUM_REFRESH_COST}💎)
+            <span>고급</span>
+            <ResourceAmount kind="crystal" amount={PREMIUM_REFRESH_COST} iconSize={14} />
           </button>
-        </div>
-
-        {/* ── 도착 용병 대기열 (하단 도로에 줄서기) ── */}
-        <div className="absolute flex flex-col gap-1" style={{ left: 0, right: `${buildingWidth - 2}%`, bottom: 40, zIndex: 10 }}>
-          {/* 라벨 */}
-          <div className="flex items-center gap-2 px-3">
-            {gateArrivals.length > 0
-              ? <p className="text-xs font-bold tracking-widest" style={{ color: 'rgba(200,140,40,0.8)' }}>✦ 입단 희망자 {gateArrivals.length}명</p>
-              : <p className="text-xs" style={{ color: 'rgba(120,90,40,0.5)' }}>🚶 다음 도착 {formatArrivalCountdown(nextArrivalTime, tickTime)}</p>
-            }
-          </div>
-          {/* 가로 줄서기 */}
-          <div className="flex items-end gap-3 overflow-x-auto px-3 pb-1" style={{ scrollbarWidth: 'none' }}>
-            {gateArrivals.map((m) => {
-              const sprite = getSprite(m.race, m.traits.gender, m.class)
-              const gradeColor = m.grade === 'S' ? 'rgba(232,121,249,0.95)' : m.grade === 'A' ? 'rgba(251,191,36,0.95)' : m.grade === 'B' ? 'rgba(52,211,153,0.9)' : m.grade === 'C' ? 'rgba(56,189,248,0.85)' : 'rgba(160,160,170,0.8)'
-              const spriteGlow = m.grade === 'S'
-                ? 'drop-shadow(0 0 8px rgba(232,121,249,0.95)) drop-shadow(0 0 18px rgba(232,121,249,0.55))'
-                : m.grade === 'A'
-                ? 'drop-shadow(0 0 7px rgba(251,191,36,0.9)) drop-shadow(0 0 14px rgba(251,191,36,0.5))'
-                : m.grade === 'B'
-                ? 'drop-shadow(0 0 5px rgba(52,211,153,0.7))'
-                : 'none'
-              return (
-                <div key={m.id} className="flex-shrink-0 flex flex-col cursor-pointer hover:brightness-110 transition-all"
-                  style={{ width: 72 }} onClick={() => setPreviewArrival(m)}>
-                  {/* 레벨 */}
-                  <div style={{ fontSize: 11, fontWeight: 800, color: 'rgba(220,185,100,0.95)', textAlign: 'center', width: '100%', padding: '2px 4px 0px' }}>Lv.{m.level}</div>
-                  {/* 등급 (이름 위) */}
-                  <div style={{ fontSize: 12, fontWeight: 800, color: gradeColor, padding: '1px 4px 1px', textAlign: 'center', letterSpacing: 1 }}>
-                    {m.grade}
-                  </div>
-                  {/* 이름 */}
-                  <p style={{ fontSize: 11, color: '#ede4cc', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', width: '100%', padding: '0 4px', textAlign: 'center' }}>{m.name}</p>
-                  {/* 속성 + 전투력 */}
-                  <div style={{ fontSize: 10, display: 'flex', gap: 4, padding: '1px 4px 3px', width: '100%', justifyContent: 'center', color: 'rgba(200,200,200,0.8)' }}>
-                    <span>{ELEMENT_ICON[m.element]}</span>
-                    <span style={{ color: '#67e8f9', fontWeight: 700 }}>⚔{m.power}</span>
-                  </div>
-                  {/* 스프라이트 (등급 글로우) */}
-                  <div style={{ position: 'relative', width: 68, height: 84, alignSelf: 'center' }}>
-                    {sprite
-                      ? <img src={sprite} style={{ width: '100%', height: '100%', objectFit: 'contain', objectPosition: 'center bottom', filter: spriteGlow }} />
-                      : <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', filter: spriteGlow }}><MercAvatar m={m} size={56} /></div>
-                    }
-                    <div style={{ position: 'absolute', bottom: 0, left: '50%', transform: 'translateX(-50%)', width: 26, height: 4, borderRadius: '50%', background: 'rgba(0,0,0,0.5)', filter: 'blur(4px)' }} />
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        </div>
-
-        {/* ── Guild Building (right) — 배경 이미지 3층 구조 오버레이 ── */}
-        <div className="absolute right-0 top-0 bottom-0" style={{ width: `${buildingWidth}%` }}>
-          {/* 리사이즈 핸들 — 좌측 가장자리 드래그로 건물 너비 조정 */}
-          <div
-            onMouseDown={handleBuildingResizeStart}
-            className="absolute top-0 bottom-0 z-30 group"
-            style={{ left: 0, width: 10, cursor: 'col-resize' }}
-          >
-            <div className="absolute inset-y-0" style={{
-              left: 3, width: 3,
-              background: 'rgba(200,150,50,0.0)',
-              borderLeft: '2px dashed rgba(200,150,50,0.0)',
-              transition: 'all 0.15s',
-            }}
-              onMouseEnter={e => { (e.currentTarget as HTMLElement).style.background = 'rgba(200,150,50,0.25)'; (e.currentTarget as HTMLElement).style.borderLeftColor = 'rgba(200,150,50,0.6)' }}
-              onMouseLeave={e => { (e.currentTarget as HTMLElement).style.background = 'rgba(200,150,50,0)'; (e.currentTarget as HTMLElement).style.borderLeftColor = 'rgba(200,150,50,0)' }}
-            />
-          </div>
-          {/* 길드 홀 레벨 배지 */}
-          <div className="absolute top-2 right-3 z-20 pointer-events-none">
-            <span className="text-xs font-bold px-2 py-0.5 rounded-full"
-              style={{ background: 'rgba(0,0,0,0.6)', color: 'rgba(255,210,100,0.95)', border: '1px solid rgba(200,150,50,0.45)' }}>
-              ⚔ 길드 홀 Lv{buildings.hall}
-            </span>
-          </div>
-          {selectedRoomOperation && !isSceneZoomed && (
-            <div className="absolute z-30 rounded-xl p-3 gm-panel-shell"
-              style={{ right: 12, top: 38, width: 270, backdropFilter: 'blur(10px)' }}>
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <p className="text-xs font-bold tracking-widest uppercase" style={{ color: 'rgba(220,170,90,0.7)' }}>Room Control</p>
-                  <h3 className="text-base font-extrabold text-white mt-0.5">
-                    {ROOM_EFFECTS[selectedRoomOperation.room].icon} {selectedRoomOperation.room}
-                    <span className="text-xs ml-1.5 text-slate-400">Lv{selectedRoomOperation.roomLv}</span>
-                    <span className="gm-room-badge ml-2 align-middle">{selectedRoomOperation.badge}</span>
-                  </h3>
-                </div>
-                <button onClick={() => setSelectedRoomId(null)} className="text-slate-500 hover:text-white text-lg leading-none px-1">×</button>
-              </div>
-              <div className="grid grid-cols-3 gap-1.5 mt-3">
-                <div className="rounded-lg px-2 py-1.5" style={{ background: 'rgba(255,255,255,0.045)', border: '1px solid rgba(255,255,255,0.07)' }}>
-                  <p className="text-[10px] text-slate-500">인원</p>
-                  <p className="text-sm font-bold text-white">{selectedRoomOperation.occupants.length}/{selectedRoomOperation.cap}</p>
-                </div>
-                <div className="rounded-lg px-2 py-1.5" style={{ background: 'rgba(255,255,255,0.045)', border: '1px solid rgba(255,255,255,0.07)' }}>
-                  <p className="text-[10px] text-slate-500">상태</p>
-                  <p className={selectedRoomOperation.occupants.length === 0 ? 'text-sm font-bold text-slate-400' : selectedRoomOperation.occupants.length >= selectedRoomOperation.cap ? 'text-sm font-bold text-amber-300' : 'text-sm font-bold text-emerald-300'}>{selectedRoomOperation.status}</p>
-                </div>
-                <div className="rounded-lg px-2 py-1.5" style={{ background: 'rgba(255,255,255,0.045)', border: '1px solid rgba(255,255,255,0.07)' }}>
-                  <p className="text-[10px] text-slate-500">효과</p>
-                  <p className="text-sm font-bold text-cyan-200">{ROOM_EFFECTS[selectedRoomOperation.room].desc[selectedRoomOperation.roomLv - 1]}</p>
-                </div>
-              </div>
-              <p className="text-xs mt-3" style={{ color: 'rgba(200,210,220,0.76)' }}>{selectedRoomOperation.action}</p>
-              {selectedRoomOperation.subAction && (
-                <p className="text-xs mt-1" style={{ color: 'rgba(148,163,184,0.72)' }}>{selectedRoomOperation.subAction}</p>
-              )}
-              <div className="grid grid-cols-2 gap-1.5 mt-3">
-                <div className="rounded-lg px-2 py-1.5" style={{ background: 'rgba(251,191,36,0.055)', border: '1px solid rgba(251,191,36,0.14)' }}>
-                  <p className="text-[10px]" style={{ color: 'rgba(251,191,36,0.7)' }}>다음 효과</p>
-                  <p className="text-xs font-bold text-amber-100">{selectedRoomOperation.nextEffect}</p>
-                </div>
-                <div className="rounded-lg px-2 py-1.5" style={{ background: 'rgba(125,211,252,0.055)', border: '1px solid rgba(125,211,252,0.14)' }}>
-                  <p className="text-[10px]" style={{ color: 'rgba(125,211,252,0.7)' }}>빈 슬롯</p>
-                  <p className="text-xs font-bold text-cyan-100">{Math.max(0, selectedRoomOperation.cap - selectedRoomOperation.occupants.length)}칸</p>
-                </div>
-              </div>
-              <p className="text-xs mt-2 leading-relaxed" style={{ color: 'rgba(226,232,240,0.68)' }}>{selectedRoomOperation.recommendation}</p>
-              <div className="flex items-center gap-2 mt-3">
-                {selectedRoomOperation.nextCost > 0 && (
-                  <button
-                    disabled={!selectedRoomOperation.canUpgrade || state.gold < selectedRoomOperation.nextCost}
-                    onClick={() => upgradeRoom(selectedRoomOperation.room)}
-                    className="gm-button-primary rounded-lg px-3 py-1.5 text-xs font-extrabold text-white disabled:cursor-not-allowed">
-                    업그레이드 {selectedRoomOperation.nextCost}G
-                  </button>
-                )}
-                <span className="text-xs" style={{ color: selectedRoomOperation.blocked ? 'rgba(251,191,36,0.82)' : 'rgba(148,163,184,0.72)' }}>
-                  {selectedRoomOperation.blocked ? '상위 조건 필요' : draggingMercId ? '방 위에 놓으면 배치' : '용병을 드래그해 배치'}
-                </span>
-              </div>
-            </div>
-          )}
-          {/* 3층 패널 컨테이너 — 드래그 핸들로 위치/크기 조정 가능 */}
-          <div className="absolute flex flex-col" style={{ top: `${roomInsets.top}%`, left: `${roomInsets.left}%`, right: `${roomInsets.right}%`, bottom: `${roomInsets.bottom}%`, gap: '0.8%' }}>
-            {/* 상단 핸들 */}
-            <div onMouseDown={handleRoomEdgeDrag('top')} className="absolute z-40" style={{ top: 0, left: 12, right: 12, height: 8, cursor: 'ns-resize', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <div style={{ width: 36, height: 3, borderRadius: 2, background: 'rgba(200,160,60,0.35)' }} />
-            </div>
-            {/* 하단 핸들 */}
-            <div onMouseDown={handleRoomEdgeDrag('bottom')} className="absolute z-40" style={{ bottom: 0, left: 12, right: 12, height: 8, cursor: 'ns-resize', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <div style={{ width: 36, height: 3, borderRadius: 2, background: 'rgba(200,160,60,0.35)' }} />
-            </div>
-            {/* 좌측 핸들 */}
-            <div onMouseDown={handleRoomEdgeDrag('left')} className="absolute z-40" style={{ left: 0, top: 12, bottom: 12, width: 8, cursor: 'ew-resize', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <div style={{ width: 3, height: 36, borderRadius: 2, background: 'rgba(200,160,60,0.35)' }} />
-            </div>
-            {/* 우측 핸들 */}
-            <div onMouseDown={handleRoomEdgeDrag('right')} className="absolute z-40" style={{ right: 0, top: 12, bottom: 12, width: 8, cursor: 'ew-resize', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <div style={{ width: 3, height: 36, borderRadius: 2, background: 'rgba(200,160,60,0.35)' }} />
-            </div>
-
-            {/* ── 3F: 길드마스터룸 (상단 전략실) ── */}
-            {(() => {
-              const room = '길드마스터룸' as const
-              const cap = masterCapacity(roomLevels[room] ?? 1)
-              const occupants = mercs.filter(m => m.room === room && m.status === '대기중' && !pendingMercIds.has(m.id))
-              const roomLv = roomLevels[room] ?? 1
-              const costs = ROOM_UPGRADE_COSTS[room]
-              const canUpgrade = roomLv < 3
-              const upgCost = canUpgrade && costs ? costs[roomLv - 1] : 0
-              const souls = mercs.filter(m => m.status === '영혼')
-              const op = roomOperations.find(r => r.room === room)
-              return (
-                <div className={`gm-room-surface flex-1 min-h-0 rounded-xl overflow-hidden flex flex-col ${selectedRoomId === room ? 'gm-room-selected' : ''} ${dropTargetRoom === room ? 'gm-room-drop-target' : ''}`}
-                  style={{ background: 'rgba(10,6,25,0.32)', border: '1px solid rgba(160,110,255,0.35)', boxShadow: '0 2px 12px rgba(80,40,160,0.1)' }}
-                  onClick={() => focusRoom(room)}
-                  onDragOver={e => e.preventDefault()}
-                  onDragEnter={() => draggingMercId && setDropTargetRoom(room)}
-                  onDragLeave={() => setDropTargetRoom(prev => prev === room ? null : prev)}
-                  onDrop={e => { e.preventDefault(); const mid = e.dataTransfer.getData('roomMercId') || e.dataTransfer.getData('mercId'); if (mid) updateMercRoom(mid, room) }}>
-                  <div className="flex items-center justify-between px-2 py-1 flex-shrink-0"
-                    style={{ background: 'rgba(18,8,42,0.72)', borderBottom: '1px solid rgba(140,90,230,0.25)' }}>
-                    <span className="text-xs font-bold" style={{ color: 'rgba(200,170,255,0.95)' }}>
-                      👑 {room} <span className="opacity-50">Lv{roomLv}</span>
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-xs" style={{ color: 'rgba(120,180,120,0.7)' }}>{ROOM_EFFECTS[room].desc[roomLv - 1]}</span>
-                      {op && <span className="gm-room-badge">{op.badge}</span>}
-                      {canUpgrade && (
-                        <button onClick={() => upgradeRoom(room)}
-                          className="text-xs font-bold rounded px-1.5 py-0.5 text-white transition hover:brightness-125"
-                          style={{ background: state.gold >= upgCost ? 'rgba(16,185,129,0.4)' : 'rgba(80,80,80,0.3)', border: '1px solid rgba(16,185,129,0.28)' }}>
-                          ↑{upgCost}G
-                        </button>
-                      )}
-                      <span className="gm-room-badge">{occupants.length}/{cap}</span>
-                    </div>
-                  </div>
-                  <div className="flex-1 overflow-y-auto min-h-0">
-                    <div className="flex flex-wrap gap-2 p-2 items-end content-start">
-                      {occupants.slice(0, cap).map(m => {
-                        const isSel = selectedMercId === m.id
-                        const isPend = pendingMercIds.has(m.id)
-                        const sprite = getSprite(m.race, m.traits.gender, m.class)
-                        const spriteGlow = m.grade === 'S'
-                          ? 'drop-shadow(0 0 8px rgba(232,121,249,0.95)) drop-shadow(0 0 18px rgba(232,121,249,0.55))'
-                          : m.grade === 'A'
-                          ? 'drop-shadow(0 0 7px rgba(251,191,36,0.9)) drop-shadow(0 0 14px rgba(251,191,36,0.5))'
-                          : m.grade === 'B'
-                          ? 'drop-shadow(0 0 5px rgba(52,211,153,0.7))'
-                          : 'none'
-                        return (
-                          <div key={m.id} draggable
-                            onDragStart={e => { e.dataTransfer.setData('roomMercId', m.id); e.dataTransfer.setData('mercId', m.id); setDraggingMercId(m.id); setSelectedMercId(m.id) }}
-                            onDragEnd={() => { setDraggingMercId(null); setDropTargetRoom(null) }}
-                            onClick={() => { setSelectedMercId(isSel ? null : m.id); setRoomMercPreview(m) }}
-                            role="button" tabIndex={0}
-                            className="flex flex-col items-center transition-all select-none"
-                            style={{ width: 72, cursor: 'grab', opacity: draggingMercId === m.id ? 0.35 : 1, borderRadius: 8,
-                              background: isSel ? 'rgba(251,191,36,0.1)' : isPend ? 'rgba(99,102,241,0.08)' : 'transparent',
-                              outline: isSel ? '1px solid rgba(251,191,36,0.45)' : 'none' }}>
-                            <div style={{ fontSize: 11, fontWeight: 800, color: m.leavingAt ? 'rgba(239,68,68,0.9)' : 'rgba(220,185,100,0.95)', textAlign: 'center', width: '100%', padding: '2px 4px 1px' }}>{m.leavingAt ? '퇴단 예고' : `Lv.${m.level}`}</div>
-                            <div style={{ width: '100%', padding: '0 4px 3px' }}>
-                              <div style={{ height: 3, background: 'rgba(255,255,255,0.07)', borderRadius: 2, overflow: 'hidden' }}>
-                                <div style={{ height: '100%', width: `${Math.min(100, m.expToNext > 0 ? (m.experience / m.expToNext) * 100 : 0)}%`, background: 'rgba(200,160,50,0.85)', borderRadius: 2 }} />
-                              </div>
-                            </div>
-                            <p style={{ fontSize: 11, color: '#ede4cc', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', width: '100%', padding: '0 4px', textAlign: 'center' }}>{m.name}</p>
-                            <div style={{ fontSize: 10, display: 'flex', gap: 4, padding: '1px 4px 3px', width: '100%', justifyContent: 'center', color: 'rgba(200,200,200,0.8)' }}>
-                              <span>{ELEMENT_ICON[m.element]}</span>
-                              <span style={{ color: '#67e8f9', fontWeight: 700 }}>⚔{m.power}</span>
-                            </div>
-                            <div style={{ position: 'relative', width: 68, height: 84, alignSelf: 'center' }}>
-                              {sprite
-                                ? <img src={sprite} style={{ width: '100%', height: '100%', objectFit: 'contain', objectPosition: 'center bottom', filter: spriteGlow, animation: 'gm-report 3s ease-in-out infinite' }} />
-                                : <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', filter: spriteGlow, animation: 'gm-report 3s ease-in-out infinite' }}><MercAvatar m={m} size={56} /></div>
-                              }
-                              <div style={{ position: 'absolute', bottom: 0, left: '50%', transform: 'translateX(-50%)', width: 26, height: 4, borderRadius: '50%', background: 'rgba(0,0,0,0.5)', filter: 'blur(4px)' }} />
-                            </div>
-                          </div>
-                        )
-                      })}
-                      {occupants.length === 0 && souls.length === 0 && (
-                        <p className="text-xs italic p-1" style={{ color: 'rgba(120,90,180,0.4)' }}>드래그하여 배치</p>
-                      )}
-                    </div>
-                    {souls.length > 0 && (
-                      <div className="px-1.5 pb-1 flex flex-col gap-1">
-                        <p className="text-xs font-bold px-1" style={{ color: 'rgba(160,130,255,0.7)' }}>👻 영혼</p>
-                        {souls.map(m => (
-                          <div key={m.id} className="rounded-lg overflow-hidden"
-                            style={{ background: 'rgba(70,40,140,0.2)', border: '1px solid rgba(160,130,255,0.32)' }}>
-                            <div className="flex items-center gap-1.5 px-2 py-1">
-                              <MercAvatar m={m} size={30} />
-                              <div className="flex-1 min-w-0">
-                                <p className="text-xs font-bold truncate" style={{ color: 'rgba(200,180,255,0.85)' }}>{m.name}</p>
-                                <p className="text-xs" style={{ color: 'rgba(160,130,255,0.55)' }}>{m.class} {m.grade}급 Lv{m.level}</p>
-                              </div>
-                              <div className="flex flex-col gap-0.5">
-                                <button onClick={() => reviveMerc(m.id)}
-                                  className="text-xs rounded px-1.5 py-0.5 font-bold transition hover:brightness-125"
-                                  style={{ background: state.gold >= reviveCost(m) ? 'rgba(34,197,94,0.2)' : 'rgba(255,255,255,0.04)', border: `1px solid ${state.gold >= reviveCost(m) ? 'rgba(34,197,94,0.45)' : 'rgba(255,255,255,0.08)'}`, color: state.gold >= reviveCost(m) ? '#86efac' : 'rgba(80,80,80,0.5)', cursor: state.gold >= reviveCost(m) ? 'pointer' : 'not-allowed' }}>
-                                  ✨{reviveCost(m)}G · {reviveChance(m)}%
-                                </button>
-                                <button onClick={() => ascendMerc(m.id)}
-                                  className="text-xs rounded px-1.5 py-0.5 font-bold transition hover:brightness-125"
-                                  style={{ background: 'rgba(160,130,255,0.15)', border: '1px solid rgba(160,130,255,0.28)', color: 'rgba(200,180,255,0.8)' }}>
-                                  🕊+💎
-                                </button>
-                              </div>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )
-            })()}
-
-            {/* ── 2F: 훈련소 (중간 훈련장) ── */}
-            {(() => {
-              const room = '훈련소' as const
-              const cap = trainingCapacity(roomLevels[room] ?? 1)
-              const occupants = mercs.filter(m => m.room === room && m.status === '대기중' && !pendingMercIds.has(m.id))
-              const roomLv = roomLevels[room] ?? 1
-              const costs = ROOM_UPGRADE_COSTS[room]
-              const canUpgrade = roomLv < 3 && roomLv < (roomLevels['길드마스터룸'] ?? 1)
-              const upgCost = canUpgrade && costs ? costs[roomLv - 1] : 0
-              const op = roomOperations.find(r => r.room === room)
-              return (
-                <div className={`gm-room-surface flex-1 min-h-0 rounded-xl overflow-hidden flex flex-col ${selectedRoomId === room ? 'gm-room-selected' : ''} ${dropTargetRoom === room ? 'gm-room-drop-target' : ''}`}
-                  style={{ background: 'rgba(22,8,4,0.32)', border: '1px solid rgba(220,100,50,0.35)', boxShadow: '0 2px 12px rgba(180,60,20,0.08)' }}
-                  onClick={() => focusRoom(room)}
-                  onDragOver={e => e.preventDefault()}
-                  onDragEnter={() => draggingMercId && setDropTargetRoom(room)}
-                  onDragLeave={() => setDropTargetRoom(prev => prev === room ? null : prev)}
-                  onDrop={e => { e.preventDefault(); const mid = e.dataTransfer.getData('roomMercId') || e.dataTransfer.getData('mercId'); if (mid) updateMercRoom(mid, room) }}>
-                  <div className="flex items-center justify-between px-2 py-1 flex-shrink-0"
-                    style={{ background: 'rgba(38,10,4,0.72)', borderBottom: '1px solid rgba(200,90,40,0.25)' }}>
-                    <span className="text-xs font-bold" style={{ color: 'rgba(255,155,90,0.95)' }}>
-                      ⚔️ {room} <span className="opacity-50">Lv{roomLv}</span>
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-xs" style={{ color: 'rgba(120,180,120,0.7)' }}>{ROOM_EFFECTS[room].desc[roomLv - 1]}</span>
-                      {op && <span className="gm-room-badge">{op.badge}</span>}
-                      {canUpgrade && (
-                        <button onClick={() => upgradeRoom(room)}
-                          className="text-xs font-bold rounded px-1.5 py-0.5 text-white transition hover:brightness-125"
-                          style={{ background: state.gold >= upgCost ? 'rgba(16,185,129,0.4)' : 'rgba(80,80,80,0.3)', border: '1px solid rgba(16,185,129,0.28)' }}>
-                          ↑{upgCost}G
-                        </button>
-                      )}
-                      <span className="gm-room-badge">{occupants.length}/{cap}</span>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap gap-2 p-2 items-end content-start overflow-y-auto flex-1 min-h-0">
-                    {occupants.slice(0, cap).map(m => {
-                      const isSel = selectedMercId === m.id
-                      const isPend = pendingMercIds.has(m.id)
-                      const sprite = getSprite(m.race, m.traits.gender, m.class)
-                      const spriteGlow = m.grade === 'S'
-                        ? 'drop-shadow(0 0 8px rgba(232,121,249,0.95)) drop-shadow(0 0 18px rgba(232,121,249,0.55))'
-                        : m.grade === 'A'
-                        ? 'drop-shadow(0 0 7px rgba(251,191,36,0.9)) drop-shadow(0 0 14px rgba(251,191,36,0.5))'
-                        : m.grade === 'B'
-                        ? 'drop-shadow(0 0 5px rgba(52,211,153,0.7))'
-                        : 'none'
-                      return (
-                        <div key={m.id} draggable
-                          onDragStart={e => { e.dataTransfer.setData('roomMercId', m.id); e.dataTransfer.setData('mercId', m.id); setDraggingMercId(m.id); setSelectedMercId(m.id) }}
-                          onDragEnd={() => { setDraggingMercId(null); setDropTargetRoom(null) }}
-                          onClick={() => { setSelectedMercId(isSel ? null : m.id); setRoomMercPreview(m) }}
-                          role="button" tabIndex={0}
-                          className="flex flex-col items-center transition-all select-none"
-                          style={{ width: 72, cursor: 'grab', opacity: draggingMercId === m.id ? 0.35 : 1, borderRadius: 8,
-                            background: isSel ? 'rgba(251,191,36,0.1)' : isPend ? 'rgba(99,102,241,0.08)' : 'transparent',
-                            outline: isSel ? '1px solid rgba(251,191,36,0.45)' : 'none' }}>
-                          <div style={{ fontSize: 11, fontWeight: 800, color: m.leavingAt ? 'rgba(239,68,68,0.9)' : 'rgba(220,185,100,0.95)', textAlign: 'center', width: '100%', padding: '2px 4px 1px' }}>{m.leavingAt ? '퇴단 예고' : `Lv.${m.level}`}</div>
-                          <p style={{ fontSize: 11, color: '#ede4cc', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', width: '100%', padding: '0 4px', textAlign: 'center' }}>{m.name}</p>
-                          <div style={{ fontSize: 10, display: 'flex', gap: 4, padding: '1px 4px 3px', width: '100%', justifyContent: 'center', color: 'rgba(200,200,200,0.8)' }}>
-                            <span>{ELEMENT_ICON[m.element]}</span>
-                            <span style={{ color: '#67e8f9', fontWeight: 700 }}>⚔{m.power}</span>
-                          </div>
-                          <div style={{ position: 'relative', width: 68, height: 84, alignSelf: 'center' }}>
-                            {sprite
-                              ? <img src={sprite} style={{ width: '100%', height: '100%', objectFit: 'contain', objectPosition: 'center bottom', filter: spriteGlow, animation: 'gm-training 1.1s ease-in-out infinite' }} />
-                              : <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', filter: spriteGlow, animation: 'gm-training 1.1s ease-in-out infinite' }}><MercAvatar m={m} size={56} /></div>
-                            }
-                            <div style={{ position: 'absolute', bottom: 0, left: '50%', transform: 'translateX(-50%)', width: 26, height: 4, borderRadius: '50%', background: 'rgba(0,0,0,0.5)', filter: 'blur(4px)' }} />
-                          </div>
-                        </div>
-                      )
-                    })}
-                    {occupants.length === 0 && (
-                      <p className="text-xs italic p-1" style={{ color: 'rgba(180,100,50,0.4)' }}>드래그하여 배치</p>
-                    )}
-                  </div>
-                </div>
-              )
-            })()}
-
-            {/* ── 1F: 식당 (하단 선술집) ── */}
-            {(() => {
-              const room = '식당' as const
-              const occupants = mercs.filter(m => m.room === room && m.status === '대기중')
-              const roomLv = roomLevels[room] ?? 1
-              const costs = ROOM_UPGRADE_COSTS[room]
-              const canUpgrade = roomLv < 3 && roomLv < (roomLevels['길드마스터룸'] ?? 1)
-              const upgCost = canUpgrade && costs ? costs[roomLv - 1] : 0
-              const op = roomOperations.find(r => r.room === room)
-              return (
-                <div className={`gm-room-surface flex-1 min-h-0 rounded-xl overflow-hidden flex flex-col ${selectedRoomId === room ? 'gm-room-selected' : ''} ${dropTargetRoom === room ? 'gm-room-drop-target' : ''}`}
-                  style={{ background: 'rgba(4,16,8,0.32)', border: '1px solid rgba(60,200,100,0.35)', boxShadow: '0 2px 12px rgba(20,140,60,0.08)' }}
-                  onClick={() => focusRoom(room)}
-                  onDragOver={e => e.preventDefault()}
-                  onDragEnter={() => draggingMercId && setDropTargetRoom(room)}
-                  onDragLeave={() => setDropTargetRoom(prev => prev === room ? null : prev)}
-                  onDrop={e => { e.preventDefault(); const mid = e.dataTransfer.getData('roomMercId') || e.dataTransfer.getData('mercId'); if (mid) updateMercRoom(mid, room) }}>
-                  <div className="flex items-center justify-between px-2 py-1 flex-shrink-0"
-                    style={{ background: 'rgba(4,25,10,0.72)', borderBottom: '1px solid rgba(50,180,80,0.25)' }}>
-                    <span className="text-xs font-bold" style={{ color: 'rgba(80,230,125,0.95)' }}>
-                      🍖 {room} <span className="opacity-50">Lv{roomLv}</span>
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-xs" style={{ color: 'rgba(120,180,120,0.7)' }}>{ROOM_EFFECTS[room].desc[roomLv - 1]}</span>
-                      {op && <span className="gm-room-badge">{op.badge}</span>}
-                      {canUpgrade && (
-                        <button onClick={() => upgradeRoom(room)}
-                          className="text-xs font-bold rounded px-1.5 py-0.5 text-white transition hover:brightness-125"
-                          style={{ background: state.gold >= upgCost ? 'rgba(16,185,129,0.4)' : 'rgba(80,80,80,0.3)', border: '1px solid rgba(16,185,129,0.28)' }}>
-                          ↑{upgCost}G
-                        </button>
-                      )}
-                      <span className="gm-room-badge">{occupants.length}/{maxHireCap(roomLevels['식당'] ?? 1)}</span>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap gap-2 p-2 items-end content-start overflow-y-auto flex-1 min-h-0">
-                    {occupants.map(m => {
-                      const isSel = selectedMercId === m.id
-                      const isPend = pendingMercIds.has(m.id)
-                      const sprite = getSprite(m.race, m.traits.gender, m.class)
-                      const spriteGlow = m.grade === 'S'
-                        ? 'drop-shadow(0 0 8px rgba(232,121,249,0.95)) drop-shadow(0 0 18px rgba(232,121,249,0.55))'
-                        : m.grade === 'A'
-                        ? 'drop-shadow(0 0 7px rgba(251,191,36,0.9)) drop-shadow(0 0 14px rgba(251,191,36,0.5))'
-                        : m.grade === 'B'
-                        ? 'drop-shadow(0 0 5px rgba(52,211,153,0.7))'
-                        : 'none'
-                      return (
-                        <div key={m.id} draggable
-                          onDragStart={e => { e.dataTransfer.setData('roomMercId', m.id); e.dataTransfer.setData('mercId', m.id); setDraggingMercId(m.id); setSelectedMercId(m.id) }}
-                          onDragEnd={() => { setDraggingMercId(null); setDropTargetRoom(null) }}
-                          onClick={() => { setSelectedMercId(isSel ? null : m.id); setRoomMercPreview(m) }}
-                          role="button" tabIndex={0}
-                          className="flex flex-col items-center transition-all select-none"
-                          style={{ width: 72, cursor: 'grab', opacity: draggingMercId === m.id ? 0.35 : 1, borderRadius: 8,
-                            background: isSel ? 'rgba(251,191,36,0.1)' : isPend ? 'rgba(99,102,241,0.08)' : 'transparent',
-                            outline: isSel ? '1px solid rgba(251,191,36,0.45)' : 'none' }}>
-                          <div style={{ fontSize: 11, fontWeight: 800, color: m.leavingAt ? 'rgba(239,68,68,0.9)' : 'rgba(220,185,100,0.95)', textAlign: 'center', width: '100%', padding: '2px 4px 1px' }}>{m.leavingAt ? '퇴단 예고' : `Lv.${m.level}`}</div>
-                          <p style={{ fontSize: 11, color: '#ede4cc', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', width: '100%', padding: '0 4px', textAlign: 'center' }}>{m.name}</p>
-                          <div style={{ fontSize: 10, display: 'flex', gap: 4, padding: '1px 4px 3px', width: '100%', justifyContent: 'center', color: 'rgba(200,200,200,0.8)' }}>
-                            <span>{ELEMENT_ICON[m.element]}</span>
-                            <span style={{ color: '#67e8f9', fontWeight: 700 }}>⚔{m.power}</span>
-                          </div>
-                          <div style={{ position: 'relative', width: 68, height: 84, alignSelf: 'center' }}>
-                            {sprite
-                              ? <img src={sprite} style={{ width: '100%', height: '100%', objectFit: 'contain', objectPosition: 'center bottom', filter: spriteGlow, animation: 'gm-eating 2s ease-in-out infinite' }} />
-                              : <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', filter: spriteGlow, animation: 'gm-eating 2s ease-in-out infinite' }}><MercAvatar m={m} size={56} /></div>
-                            }
-                            <div style={{ position: 'absolute', bottom: 0, left: '50%', transform: 'translateX(-50%)', width: 26, height: 4, borderRadius: '50%', background: 'rgba(0,0,0,0.5)', filter: 'blur(4px)' }} />
-                          </div>
-                        </div>
-                      )
-                    })}
-                    {occupants.length === 0 && (
-                      <p className="text-xs italic p-1" style={{ color: 'rgba(50,150,80,0.4)' }}>드래그하여 배치</p>
-                    )}
-                  </div>
-                </div>
-              )
-            })()}
-
-          </div>
-        </div>
-        {/* (구 Wall/Rooms grid 이하는 위 3층 구조로 대체) */}
-        <div style={{ display: 'none' }}>
-            {/* Rooms grid in building: 2F top, 1F bottom */}
-            <div className="relative z-10 flex flex-col gap-1 p-2 min-h-0" style={{ height: 'calc(100% - 50px)' }}>
-              {/* 2F section */}
-              <div className="flex flex-col flex-1 min-h-0 gap-1">
-              <div className="text-sm font-bold px-1 flex-shrink-0" style={{ color: 'rgba(200,160,60,0.5)' }}>2F</div>
-              <div className="grid grid-cols-2 gap-1.5 flex-1 min-h-0">
-                {(['길드마스터룸', '훈련소'] as const).map(room => {
-                  const cap = maxHireCap(roomLevels['식당'] ?? 1)
-                  const occupants = mercs.filter(m => m.room === room && m.status === '대기중' && !pendingMercIds.has(m.id))
-                  const roomLv = roomLevels[room] ?? 1
-                  const costs = ROOM_UPGRADE_COSTS[room]
-                  const canUpgrade = roomLv < 3 && (room === '길드마스터룸' || roomLv < (roomLevels['길드마스터룸'] ?? 1))
-                  const upgCost = canUpgrade && costs ? costs[roomLv - 1] : 0
-                  return (
-                    <div key={room} className="rounded-lg overflow-hidden flex flex-col min-h-0"
-                      style={room === '길드마스터룸'
-                        ? { background: 'rgba(12,8,28,0.78)', border: '2px solid rgba(160,110,255,0.5)', boxShadow: '0 4px 24px rgba(80,40,180,0.2), inset 0 0 20px rgba(80,40,160,0.08)' }
-                        : { background: 'rgba(28,10,6,0.78)', border: '2px solid rgba(220,100,50,0.5)', boxShadow: '0 4px 24px rgba(180,60,20,0.2), inset 0 0 20px rgba(180,60,20,0.08)' }}
-                      onDragOver={e => e.preventDefault()}
-                      onDrop={e => {
-                        e.preventDefault()
-                        const mid = e.dataTransfer.getData('roomMercId')
-                        if (mid) updateMercRoom(mid, room)
-                      }}>
-                      <div className="flex flex-col px-1.5 pt-1 pb-0.5 flex-shrink-0"
-                        style={room === '길드마스터룸'
-                          ? { background: 'rgba(30,15,65,0.85)', borderBottom: '1px solid rgba(160,110,255,0.3)' }
-                          : { background: 'rgba(55,15,8,0.85)', borderBottom: '1px solid rgba(220,100,50,0.3)' }}>
-                        <div className="flex items-center justify-between">
-                          <span className="text-sm font-bold" style={{ color: room === '길드마스터룸' ? 'rgba(180,140,255,0.9)' : 'rgba(255,140,80,0.9)' }}>
-                            {ROOM_EFFECTS[room].icon} {room}
-                            <span className="ml-1 text-sm text-slate-500">Lv{roomLv}</span>
-                          </span>
-                          {canUpgrade && (
-                            <button onClick={() => upgradeRoom(room)}
-                              className="text-sm font-bold rounded px-1.5 py-0.5 text-white transition hover:brightness-125 flex-shrink-0"
-                              style={{
-                                background: state.gold >= upgCost ? 'rgba(16,185,129,0.5)' : 'rgba(100,100,100,0.3)',
-                                border: '1px solid rgba(16,185,129,0.3)'
-                              }}>
-                              ↑{upgCost}G
-                            </button>
-                          )}
-                        </div>
-                        <span className="text-sm" style={{ color: 'rgba(120,180,120,0.7)' }}>
-                          {ROOM_EFFECTS[room].desc[roomLv - 1]}
-                        </span>
-                      </div>
-                      <div className="flex flex-col overflow-y-auto flex-1 min-h-0">
-                        <div className="flex flex-wrap gap-1 p-1.5 content-start">
-                          {occupants.slice(0, cap).map(m => {
-                            const isSel = selectedMercId === m.id
-                            const isPend = pendingMercIds.has(m.id)
-                            return (
-                              <div key={m.id} draggable
-                                onDragStart={e => { e.dataTransfer.setData('roomMercId', m.id); e.dataTransfer.setData('mercId', m.id); setDraggingMercId(m.id); setSelectedMercId(m.id) }}
-                                onDragEnd={() => { setDraggingMercId(null); setDropTargetRoom(null) }}
-                                onClick={() => { setSelectedMercId(isSel ? null : m.id); setRoomMercPreview(m) }}
-                                role="button" tabIndex={0}
-                                className="flex flex-col items-center gap-0.5 rounded-lg px-2 py-2 transition-all select-none"
-                                style={{
-                                  minWidth: 82, cursor: 'grab', opacity: draggingMercId === m.id ? 0.4 : 1,
-                                  background: isSel ? 'rgba(251,191,36,0.25)' : isPend ? 'rgba(99,102,241,0.2)' : 'rgba(15,12,8,0.7)',
-                                  border: `1px solid ${isSel ? 'rgba(251,191,36,0.7)' : isPend ? 'rgba(99,102,241,0.5)' : 'rgba(100,70,30,0.3)'}`,
-                                }}>
-                                <MercAvatar m={m} size={44} />
-                                <p className="text-sm font-semibold text-slate-300 truncate max-w-[80px]">{m.name}</p>
-                                <span className={`text-sm font-bold ${gradeText(m.grade)}`}>{GRADE_STARS[m.grade] ?? m.grade} Lv{m.level}</span>
-                                <div className="flex items-center gap-1 mt-0.5">
-                                  <span className={`text-xs font-semibold ${m.condition >= 70 ? 'text-emerald-400' : m.condition >= 40 ? 'text-amber-400' : 'text-red-400'}`}>{m.condition}%</span>
-                                  <span className="text-xs" style={{ color: (m.morale ?? 70) >= 70 ? 'rgba(129,140,248,0.9)' : (m.morale ?? 70) >= 40 ? 'rgba(245,158,11,0.9)' : 'rgba(239,68,68,0.9)' }}>⚡{m.morale ?? 70}</span>
-                                  <span className="text-xs">{favEmoji(m.favorability)}</span>
-                                </div>
-                              </div>
-                            )
-                          })}
-                          {occupants.length > cap && (
-                            <p className="text-sm text-slate-600 p-1">+{occupants.length - cap}명 대기</p>
-                          )}
-                          {occupants.length === 0 && room !== '길드마스터룸' && (
-                            <p className="text-sm italic p-1" style={{ color: 'rgba(100,80,50,0.4)' }}>드래그하여 배치</p>
-                          )}
-                        </div>
-                        {/* 영혼 섹션 — 길드마스터룸 전용 */}
-                        {room === '길드마스터룸' && (() => {
-                          const souls = mercs.filter(m => m.status === '영혼')
-                          if (souls.length === 0) return occupants.length === 0
-                            ? <p className="text-sm italic px-2.5 pb-2" style={{ color: 'rgba(100,80,50,0.4)' }}>드래그하여 배치</p>
-                            : null
-                          return (
-                            <div className="px-1.5 pb-1.5 flex flex-col gap-1.5">
-                              <p className="text-xs font-bold px-1 pt-0.5" style={{ color: 'rgba(160,130,255,0.7)' }}>👻 영혼</p>
-                              {souls.map(m => (
-                                <div key={m.id} className="rounded-lg overflow-hidden"
-                                  style={{ background: 'rgba(80,50,160,0.15)', border: '1px solid rgba(160,130,255,0.35)' }}>
-                                  <div className="flex items-center gap-2 px-2 py-1.5">
-                                    <MercAvatar m={m} size={36} />
-                                    <div className="flex-1 min-w-0">
-                                      <p className="text-sm font-bold truncate" style={{ color: 'rgba(200,180,255,0.85)' }}>{m.name}</p>
-                                      <p className="text-xs" style={{ color: 'rgba(160,130,255,0.6)' }}>
-                                        {m.class} {m.grade}급 Lv{m.level}
-                                      </p>
-                                    </div>
-                                    <div className="flex flex-col gap-1">
-                                      <button onClick={() => reviveMerc(m.id)}
-                                        className="text-xs rounded px-2 py-1 font-bold transition hover:brightness-125"
-                                        style={{
-                                          background: state.gold >= reviveCost(m) ? 'rgba(34,197,94,0.2)' : 'rgba(255,255,255,0.04)',
-                                          border: `1px solid ${state.gold >= reviveCost(m) ? 'rgba(34,197,94,0.5)' : 'rgba(255,255,255,0.08)'}`,
-                                          color: state.gold >= reviveCost(m) ? '#86efac' : 'rgba(80,80,80,0.5)',
-                                          cursor: state.gold >= reviveCost(m) ? 'pointer' : 'not-allowed',
-                                        }}>
-                                        ✨ 부활 {reviveCost(m)}G · {reviveChance(m)}%
-                                      </button>
-                                      <button onClick={() => ascendMerc(m.id)}
-                                        className="text-xs rounded px-2 py-1 font-bold transition hover:brightness-125"
-                                        style={{ background: 'rgba(160,130,255,0.15)', border: '1px solid rgba(160,130,255,0.3)', color: 'rgba(200,180,255,0.8)' }}>
-                                        🕊 성불 +1💎
-                                      </button>
-                                    </div>
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          )
-                        })()}
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-              </div>{/* end 2F wrapper */}
-              {/* 1F section */}
-              <div className="flex flex-col flex-1 min-h-0 gap-1">
-              <div className="text-sm font-bold px-1 flex-shrink-0" style={{ color: 'rgba(200,160,60,0.5)' }}>1F</div>
-              {/* 1F: 식당 full width */}
-              {(() => {
-                const room = '식당' as const
-                const occupants = mercs.filter(m => m.room === room && m.status === '대기중')
-                const roomLv = roomLevels[room] ?? 1
-                const costs = ROOM_UPGRADE_COSTS[room]
-                const canUpgrade = roomLv < 3 && roomLv < (roomLevels['길드마스터룸'] ?? 1)
-                const upgCost = canUpgrade && costs ? costs[roomLv - 1] : 0
+      {/* ── 일일 목표 카드 (우측 플로팅) ── */}
+      {(() => {
+        const allGoals = [
+          { id: 'g1', text: '퀘스트 1건 완료', progress: questsCompletedToday, target: 1, reward: { gold: 100, fame: 0, crystals: 1 } },
+          { id: 'g2', text: '퀘스트 3건 완료', progress: questsCompletedToday, target: 3, reward: { gold: 200, fame: 5, crystals: 2 } },
+          { id: 'g3', text: '오늘 사망 없음', progress: deathsToday === 0 ? 1 : 0, target: 1, reward: { gold: 300, fame: 10, crystals: 2 } },
+        ]
+        return (
+          <details className="gm-daily-goals rounded-xl gm-float-card">
+            <summary className="px-2.5 py-1.5 text-sm font-bold text-amber-200 cursor-pointer">🎯 일일 목표</summary>
+            <div className="px-2.5 py-1.5 space-y-1.5">
+              {allGoals.map(goal => {
+                const done = goalsClaimed.has(goal.id) || (goal.id === 'g3' ? deathsToday === 0 && goalsClaimed.has('g3') : questsCompletedToday >= goal.target && goalsClaimed.has(goal.id))
+                const pct = Math.min(100, goal.id === 'g3' ? (deathsToday === 0 ? 100 : 0) : Math.round(goal.progress / goal.target * 100))
                 return (
-                  <div className="rounded-lg overflow-hidden flex flex-col flex-1 min-h-0"
-                    style={{ background: 'rgba(6,22,12,0.78)', border: '2px solid rgba(60,200,100,0.45)', boxShadow: '0 4px 24px rgba(20,140,60,0.15), inset 0 0 20px rgba(20,140,60,0.06)' }}
-                    onDragOver={e => e.preventDefault()}
-                    onDrop={e => {
-                      e.preventDefault()
-                      const mid = e.dataTransfer.getData('roomMercId')
-                      if (mid) updateMercRoom(mid, room)
-                    }}>
-                    <div className="flex flex-col px-1.5 pt-1 pb-0.5 flex-shrink-0"
-                      style={{ background: 'rgba(8,40,20,0.85)', borderBottom: '1px solid rgba(60,200,100,0.25)' }}>
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm font-bold" style={{ color: 'rgba(80,220,120,0.9)' }}>
-                          {ROOM_EFFECTS[room].icon} {room}
-                          <span className="ml-1 text-sm text-slate-500">Lv{roomLv}</span>
-                        </span>
-                        {canUpgrade && (
-                          <button onClick={() => upgradeRoom(room)}
-                            className="text-sm font-bold rounded px-1.5 py-0.5 text-white transition hover:brightness-125 flex-shrink-0"
-                            style={{
-                              background: state.gold >= upgCost ? 'rgba(16,185,129,0.5)' : 'rgba(100,100,100,0.3)',
-                              border: '1px solid rgba(16,185,129,0.3)'
-                            }}>
-                            ↑{upgCost}G
-                          </button>
-                        )}
-                      </div>
-                      <span className="text-sm" style={{ color: 'rgba(120,180,120,0.7)' }}>
-                        {ROOM_EFFECTS[room].desc[roomLv - 1]}
-                      </span>
+                  <div key={goal.id}>
+                    <div className="flex items-center justify-between mb-0.5">
+                      <span className="text-xs" style={{ color: done ? 'rgba(134,239,172,0.9)' : 'rgba(180,170,150,0.7)' }}>{done ? '✓ ' : ''}{goal.text}</span>
                     </div>
-                    <div className="flex flex-wrap gap-1 p-1.5 content-start overflow-y-auto flex-1 min-h-0">
-                      {occupants.map(m => {
-                        const isSel = selectedMercId === m.id
-                        const isPend = pendingMercIds.has(m.id)
-                        return (
-                          <div key={m.id} draggable
-                            onDragStart={e => { e.dataTransfer.setData('roomMercId', m.id); e.dataTransfer.setData('mercId', m.id); setDraggingMercId(m.id); setSelectedMercId(m.id) }}
-                            onDragEnd={() => { setDraggingMercId(null); setDropTargetRoom(null) }}
-                            onClick={() => { setSelectedMercId(isSel ? null : m.id); setRoomMercPreview(m) }}
-                            role="button" tabIndex={0}
-                            className="flex flex-col items-center gap-0.5 rounded-lg px-2 py-2 transition-all select-none"
-                            style={{
-                              minWidth: 82, cursor: 'grab', opacity: draggingMercId === m.id ? 0.4 : 1,
-                              background: isSel ? 'rgba(251,191,36,0.25)' : isPend ? 'rgba(99,102,241,0.2)' : 'rgba(15,12,8,0.7)',
-                              border: `1px solid ${isSel ? 'rgba(251,191,36,0.7)' : isPend ? 'rgba(99,102,241,0.5)' : 'rgba(100,70,30,0.3)'}`,
-                            }}>
-                            <MercAvatar m={m} size={44} />
-                            <p className="text-sm font-semibold text-slate-300 truncate max-w-[80px]">{m.name}</p>
-                            <span className={`text-sm font-bold ${gradeText(m.grade)}`}>{GRADE_STARS[m.grade]}Lv{m.level}</span>
-                            <div className="flex items-center gap-1 mt-0.5">
-                              <span className={`text-sm font-semibold ${m.condition >= 70 ? 'text-emerald-400' : m.condition >= 40 ? 'text-amber-400' : 'text-red-400'}`}>{m.condition}%</span>
-                              <span className="text-sm">{favEmoji(m.favorability)}</span>
-                            </div>
-                          </div>
-                        )
-                      })}
-                      {occupants.length === 0 && (
-                        <p className="text-sm italic p-1" style={{ color: 'rgba(100,80,50,0.4)' }}>드래그하여 배치</p>
-                      )}
+                    <div className="h-1 rounded-full overflow-hidden mb-0.5" style={{ background: 'rgba(255,255,255,0.06)' }}>
+                      <div className="h-full rounded-full transition-all" style={{ width: `${pct}%`, background: done ? '#22c55e' : 'rgba(251,191,36,0.6)' }} />
                     </div>
+                    <p className="flex flex-wrap items-center gap-1 text-xs" style={{ color: 'rgba(251,191,36,0.55)' }}>
+                      <ResourceAmount kind="gold" amount={goal.reward.gold} prefix="+" iconSize={13} />
+                      {goal.reward.fame > 0 && <span>+{goal.reward.fame}명성</span>}
+                      <ResourceAmount kind="crystal" amount={goal.reward.crystals} prefix="+" iconSize={13} />
+                    </p>
                   </div>
                 )
-              })()}
-              </div>{/* end 1F wrapper */}
+              })}
             </div>
-          </div>
-        <div className="absolute inset-0 pointer-events-none gm-room-agent-layer" style={{ zIndex: 18 }}>
-          {roomAgents.map(({ merc, slot, delay, zIndex, facing }) => {
-            const sprite = getSprite(merc.race, merc.traits.gender, merc.class)
-            const isSelected = selectedMercId === merc.id
-            const spriteGlow = merc.grade === 'S'
-              ? 'drop-shadow(0 0 8px rgba(232,121,249,0.95)) drop-shadow(0 0 18px rgba(232,121,249,0.55))'
-              : merc.grade === 'A'
-              ? 'drop-shadow(0 0 7px rgba(251,191,36,0.9)) drop-shadow(0 0 14px rgba(251,191,36,0.5))'
-              : merc.grade === 'B'
-              ? 'drop-shadow(0 0 5px rgba(52,211,153,0.7))'
-              : 'none'
-            return (
-              <button
-                key={`room-agent-${merc.id}`}
-                draggable
-                type="button"
-                className={`gm-room-agent ${slot.wander} ${isSelected ? 'gm-room-agent-selected' : ''}`}
-                style={{
-                  left: `${slot.left}%`,
-                  top: `${slot.top}%`,
-                  zIndex,
-                  ['--agent-scale' as string]: slot.scale,
-                  ['--agent-delay' as string]: `${delay}s`,
-                  ['--agent-facing' as string]: facing,
-                }}
-                title={`${merc.name} - ${getRoomActionLabel(slot)}`}
-                onClick={e => {
-                  e.stopPropagation()
-                  setSelectedMercId(isSelected ? null : merc.id)
-                  setRoomMercPreview(merc)
-                }}
-                onDragStart={e => {
-                  e.dataTransfer.setData('roomMercId', merc.id)
-                  e.dataTransfer.setData('mercId', merc.id)
-                  setDraggingMercId(merc.id)
-                  setSelectedMercId(merc.id)
-                }}
-                onDragEnd={() => { setDraggingMercId(null); setDropTargetRoom(null) }}
-              >
-                <span className="gm-room-agent-label">{getRoomActionLabel(slot)}</span>
+          </details>
+        )
+      })()}
+
+        </div>
+
+
+      {/* ── Scene: every world layer uses the same image coordinates ── */}
+      <div ref={sceneViewportRef} className="gm-scene-viewport relative flex-1" data-scene-viewport="true"
+        data-panning={isScenePanning}
+        onPointerDown={handleScenePointerDown} onPointerMove={handleScenePointerMove}
+        onPointerUp={handleScenePointerEnd} onPointerCancel={handleScenePointerEnd} onLostPointerCapture={handleScenePointerEnd}
+        onClickCapture={e => { if (suppressSceneClick.current) { suppressSceneClick.current = false; e.preventDefault(); e.stopPropagation() } }}
+        onWheel={handleSceneWheel} onTouchStart={handleSceneTouchStart} onTouchMove={handleSceneTouchMove}
+        onTouchEnd={handleSceneTouchEnd} onTouchCancel={handleSceneTouchEnd}
+        style={{ minHeight: 0, touchAction: 'none', backgroundImage: `url(${bgBase})` }}>
+        <div className="absolute inset-0 gm-scene-camera" style={{ transform: `translate(${scenePan.x}px, ${scenePan.y}px) scale(${sceneCamera.scale})`, transformOrigin: sceneCamera.origin, transition: isScenePanning ? 'none' : undefined }}>
+          <div className="gm-scene-world" data-scene-world="true" style={{ width: SCENE_REF.width, height: SCENE_REF.height, transform: `translate(${sceneFit.x}px, ${sceneFit.y}px) scale(${sceneFit.scale})` }}>
+            <img className="gm-world-background" src={bgBase} alt="중세 길드의 세 층과 외부 진입로" draggable={false} />
+            <button className="gm-exterior-zone" title="외부 진입로 확대" aria-label="외부 진입로 확대" onClick={() => { setScenePan({ x: 0, y: 0 }); setManualSceneCamera(null); setSceneFocusId('외부') }}
+              style={{ left: EXTERIOR_ZONE.x, top: EXTERIOR_ZONE.y, width: EXTERIOR_ZONE.w, height: EXTERIOR_ZONE.h }} />
+            {roomOperations.map(op => {
+              const zone = ROOM_ZONES[op.room]
+              return <div key={op.room} data-room-zone={op.room} className={`gm-world-room gm-room-surface ${selectedRoomId === op.room ? 'gm-room-selected' : ''} ${dropTargetRoom === op.room ? 'gm-room-drop-target' : ''}`}
+                style={{ left: zone.x, top: zone.y, width: zone.w, height: zone.h }}
+                onClick={() => focusRoom(op.room)} onDragOver={e => e.preventDefault()}
+                onDragEnter={() => draggingMercId && setDropTargetRoom(op.room)} onDragLeave={() => setDropTargetRoom(null)}
+                onDrop={e => { e.preventDefault(); e.stopPropagation(); const id = e.dataTransfer.getData('roomMercId') || e.dataTransfer.getData('mercId'); if (id) updateMercRoom(id, op.room) }}>
+                <button className="gm-world-room-title" style={{ fontSize: Math.max(24, 12 / (sceneFit.scale || 1)) }} onClick={e => { e.stopPropagation(); setSelectedRoomId(op.room) }}>
+                  <span>{ROOM_EFFECTS[op.room].icon} {op.room} Lv{op.roomLv}</span><span>{op.badge} · {op.occupants.length}/{op.cap}{op.room === '길드마스터룸' && mercs.some(m => m.status === '영혼') ? ` · 👻${mercs.filter(m => m.status === '영혼').length}` : ''}</span>
+                </button>
+              </div>
+            })}
+            {(['back', 'front'] as const).map(depth => <div key={depth} className={`gm-world-actors gm-world-actors-${depth} gm-room-agent-layer`} data-depth={depth}>
+              {roomAgents.filter(a => a.slot.depth === depth).map(({merc,slot,delay,zIndex,facing,roam}) => <button key={merc.id} type="button" draggable
+                data-roam-anchor={slot.x} data-roam-min={roam.min} data-roam-max={roam.max}
+                data-roam-paused={Boolean(draggingMercId || selectedMercId === merc.id || roomMercPreview?.id === merc.id || showQuestModal || showMercModal || showSaveModal || showLogModal || showTutorial)}
+                data-merc-id={merc.id} data-room={merc.room} className={`gm-room-agent ${slot.wander} ${selectedMercId === merc.id ? 'gm-room-agent-selected' : ''}`}
+                title={`${merc.name} - ${getRoomActionLabel(slot)}`} aria-label={`${merc.name} · ${merc.room} · 상태 보기`}
+                style={{ left: slot.x, top: slot.y, zIndex, '--agent-scale': 1, '--agent-delay': `${delay}s`, '--agent-facing': facing } as React.CSSProperties}
+                onClick={e => { e.stopPropagation(); setSelectedMercId(selectedMercId === merc.id ? null : merc.id); setRoomMercPreview(merc) }}
+                onDragStart={e => { e.dataTransfer.setData('roomMercId', merc.id); e.dataTransfer.setData('mercId', merc.id); setDraggingMercId(merc.id); setSelectedMercId(merc.id) }}
+                onDragEnd={() => { setDraggingMercId(null); setDropTargetRoom(null) }}>
+                <span className="gm-room-agent-label">{merc.name} · {getRoomActionLabel(slot)}</span>
                 <span className="gm-room-agent-shadow" />
                 <span className={`gm-room-agent-body ${slot.animation}`} style={{ animationDelay: `${delay}s` }}>
-                  {sprite ? (
-                    <img
-                      src={sprite}
-                      alt=""
-                      className="gm-room-agent-sprite"
-                      style={{ filter: spriteGlow }}
-                      draggable={false}
-                    />
-                  ) : (
-                    <MercAvatar m={merc} size={54} />
-                  )}
+                  {getSprite(merc.race, merc.traits.gender, merc.class) ? <img src={getSprite(merc.race, merc.traits.gender, merc.class)!} alt="" className="gm-room-agent-sprite" draggable={false} /> : <MercAvatar m={merc} size={100} />}
                 </span>
-              </button>
-            )
-          })}
+              </button>)}
+            </div>)}
+            <img className="gm-world-foreground" src={sceneFrontProps} alt="" aria-hidden="true" draggable={false} />
+            <GuildJourneyCue cue={journeyCue} onDone={clearJourney} />
+            <div className="gm-world-arrivals" aria-label="입단 희망자 대기열">
+              {gateArrivals.map(m => <button key={m.id} className="gm-world-arrival" aria-label={`${m.name} · ${m.class} · 고용 금화 ${m.cost}`} onClick={() => setPreviewArrival(m)}>
+                <img src={getSprite(m.race, m.traits.gender, m.class) ?? ''} alt="" draggable={false} />
+              </button>)}
+            </div>
+          </div>
         </div>
-        <div className="absolute inset-0 pointer-events-none" style={{
-          zIndex: 24,
-          backgroundImage: `url(${sceneFrontProps})`,
-          backgroundSize: 'cover',
-          backgroundPosition: 'center top',
-          backgroundRepeat: 'no-repeat',
-        }} />
-        </div>
-        {selectedRoomOperation && isSceneZoomed && (
-          <div className="absolute z-40 rounded-xl p-3 gm-panel-shell"
+        <details className="gm-arrivals-menu gm-float-card">
+          <summary>입단 희망자 {gateArrivals.length}명</summary>
+          <div className="gm-arrivals-list">{gateArrivals.map(m => <button key={m.id} className="gm-button-muted text-sm px-2 py-1" onClick={e => { e.currentTarget.closest('details')?.removeAttribute('open'); setPreviewArrival(m) }}>{m.name} · {m.class} · {m.cost === 0 ? '무료' : <ResourceAmount kind="gold" amount={m.cost} iconSize={13} />}</button>)}
+            {gateArrivals.length === 0 && <p className="text-xs p-2">다음 도착 {formatArrivalCountdown(nextArrivalTime, tickTime)}</p>}
+          </div>
+        </details>
+        {selectedRoomOperation && (
+          <div className="gm-room-control absolute rounded-xl p-3 gm-panel-shell"
             style={{ right: 12, top: 56, width: 270, backdropFilter: 'blur(10px)' }}>
             <div className="flex items-start justify-between gap-2">
               <div>
@@ -3309,7 +2685,11 @@ function App() {
                 <p className="text-sm font-bold text-cyan-200">{ROOM_EFFECTS[selectedRoomOperation.room].desc[selectedRoomOperation.roomLv - 1]}</p>
               </div>
             </div>
-            <p className="text-xs mt-3" style={{ color: 'rgba(200,210,220,0.76)' }}>{selectedRoomOperation.action}</p>
+            <p className="text-xs mt-3" style={{ color: 'rgba(200,210,220,0.76)' }}>
+              {selectedRoomOperation.dailyIncome === null
+                ? selectedRoomOperation.action
+                : <span className="inline-flex items-center gap-1">{selectedRoomOperation.action}: <ResourceAmount kind="gold" amount={selectedRoomOperation.dailyIncome} prefix="+" iconSize={13} /><span>/일</span></span>}
+            </p>
             {selectedRoomOperation.subAction && (
               <p className="text-xs mt-1" style={{ color: 'rgba(148,163,184,0.72)' }}>{selectedRoomOperation.subAction}</p>
             )}
@@ -3318,29 +2698,32 @@ function App() {
                 <button
                   disabled={!selectedRoomOperation.canUpgrade || state.gold < selectedRoomOperation.nextCost}
                   onClick={() => upgradeRoom(selectedRoomOperation.room)}
-                  className="gm-button-primary rounded-lg px-3 py-1.5 text-xs font-extrabold text-white disabled:cursor-not-allowed">
-                  업그레이드 {selectedRoomOperation.nextCost}G
+                  className="gm-button-primary inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-extrabold text-white disabled:cursor-not-allowed">
+                  <span>업그레이드</span>
+                  <ResourceAmount kind="gold" amount={selectedRoomOperation.nextCost} iconSize={14} />
                 </button>
               )}
               <span className="text-xs" style={{ color: selectedRoomOperation.blocked ? 'rgba(251,191,36,0.82)' : 'rgba(148,163,184,0.72)' }}>
                 {selectedRoomOperation.blocked ? '상위 조건 필요' : draggingMercId ? '방 위에 놓으면 배치' : '용병을 드래그해 배치'}
               </span>
             </div>
+
+            <div className="mt-2 flex flex-wrap gap-1" aria-label="방의 용병">
+              {selectedRoomOperation.occupants.map(m => <button key={m.id} className="gm-button-muted rounded px-2 py-1 text-xs text-stone-200" onClick={() => { setSelectedMercId(m.id); setRoomMercPreview(m) }}>{m.name}</button>)}
+            </div>
+            {selectedRoomOperation.room === '길드마스터룸' && mercs.filter(m => m.status === '영혼').map(m => <div key={m.id} className="mt-2 rounded border border-purple-400/30 p-2 text-xs">
+              <p className="text-purple-200">👻 {m.name} · {m.class}</p>
+              <div className="flex flex-wrap gap-2 mt-1">
+                <button disabled={state.gold < reviveCost(m)} className="gm-button-primary inline-flex items-center gap-1 px-2 py-1" onClick={() => reviveMerc(m.id)}><span>소생</span><ResourceAmount kind="gold" amount={reviveCost(m)} iconSize={13} /><span>· {reviveChance(m)}%</span></button>
+                <button className="gm-button-muted inline-flex items-center gap-1 px-2 py-1 text-purple-200" onClick={() => ascendMerc(m.id)}><span>성불</span><ResourceAmount kind="crystal" amount={1} prefix="+" iconSize={13} /></button>
+              </div>
+            </div>)}
           </div>
         )}
-        {isSceneZoomed && (
-          <div className="absolute left-1/2 top-3 z-40 flex -translate-x-1/2 items-center gap-2 rounded-xl px-3 py-2"
-            style={{ background: 'rgba(8,10,18,0.84)', border: '1px solid rgba(251,191,36,0.28)', boxShadow: '0 10px 30px rgba(0,0,0,0.34)', backdropFilter: 'blur(10px)' }}>
-            <span className="text-xs font-bold" style={{ color: 'rgba(251,191,36,0.86)' }}>확대 보기</span>
-            <span className="text-sm font-extrabold text-white">{sceneCamera.label}</span>
-            <span className="text-xs font-bold" style={{ color: 'rgba(226,232,240,0.62)' }}>{Math.round(sceneCamera.scale * 100)}%</span>
-            <button onClick={resetSceneCamera}
-              className="rounded-lg px-2 py-1 text-xs font-bold text-white transition hover:brightness-125"
-              style={{ background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.12)' }}>
-              전체 보기
-            </button>
-          </div>
-        )}
+        {isSceneZoomed && <div className="gm-scene-zoom-control gm-float-card">
+          <span>{sceneCamera.label || '화면 이동'} · {Math.round(sceneCamera.scale * 100)}%</span>
+          <button className="gm-button-chrome px-2 py-1" onClick={resetSceneCamera}>전체 보기</button>
+        </div>}
       </div>
 
       {/* ── Arrival Preview Modal ─────────────── */}
@@ -3348,61 +2731,63 @@ function App() {
         const m = previewArrival
         const canHire = activeMercCount < maxHireCap(roomLevels['식당'] ?? 1) && state.gold >= m.cost
         return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75"
+          <div className="gm-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/75"
             onClick={() => setPreviewArrival(null)}>
-            <div className="rounded-2xl p-5 w-80 flex flex-col gap-3"
+            <div className="gm-hire-preview rounded-2xl p-5 flex flex-col gap-3"
               onClick={e => e.stopPropagation()}
               style={{
-                background: '#0d0b1a',
-                border: `2px solid ${m.grade === 'S' ? 'rgba(217,70,239,0.6)' : m.grade === 'A' ? 'rgba(251,191,36,0.55)' : 'rgba(100,70,180,0.4)'}`,
+                background: '#181711',
+                border: `2px solid ${m.grade === 'S' ? 'rgba(217,70,239,0.6)' : m.grade === 'A' ? 'rgba(251,191,36,0.55)' : 'rgba(161,135,83,0.55)'}`,
                 boxShadow: m.grade === 'S' ? '0 0 30px rgba(217,70,239,0.2)' : m.grade === 'A' ? '0 0 25px rgba(251,191,36,0.15)' : '0 8px 30px rgba(0,0,0,0.6)'
               }}>
-              <div className="flex items-center gap-3">
-                <MercAvatar m={m} size={72} />
+              <button onClick={() => setPreviewArrival(null)} aria-label="닫기" className="gm-hire-close text-slate-500 hover:text-white text-xl leading-none">×</button>
+              <div className="gm-hire-head">
+                {getSprite(m.race, m.traits.gender, m.class)
+                  ? <img className="gm-hire-portrait" src={getSprite(m.race, m.traits.gender, m.class)!} alt={`${m.name} 전신`} draggable={false}
+                      style={{ '--gm-hire-view-box': getHirePortraitViewBox(m.race, m.traits.gender, m.class) } as CSSProperties} />
+                  : <MercAvatar m={m} size={150} />}
                 <div className="flex-1">
-                  <div className="flex items-center gap-2">
+                  <p className="gm-hire-eyebrow">입단 지원서</p>
+                  <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-lg font-bold text-white">{m.name}</span>
                     <span className={`text-sm font-bold px-1.5 py-0.5 rounded text-white ${gradeBg(m.grade)}`}>{GRADE_STARS[m.grade] ?? m.grade}</span>
                     <span className={`text-base font-bold ${ELEMENT_COLOR[m.element]}`}>{ELEMENT_ICON[m.element]}</span>
                   </div>
-                  <p className="text-sm mt-0.5" style={{ color: 'rgba(160,120,60,0.85)' }}>{CLASS_ICONS[m.class]} {m.class} · {m.race} · {m.age}세</p>
-                  <p className="text-xs mt-0.5" style={{ color: 'rgba(120,180,140,0.75)' }}>{RACE_BONUS_DESC[m.race]}</p>
-                </div>
-                <button onClick={() => setPreviewArrival(null)} className="text-slate-500 hover:text-white text-xl leading-none">×</button>
-              </div>
-              <div className="grid grid-cols-2 gap-1.5 text-sm">
-                <div className="rounded-lg px-3 py-2" style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.07)' }}>
-                  <p className="text-slate-500 mb-0.5">전투력</p>
-                  <p className="text-cyan-300 font-bold text-sm">⚔ {m.power}</p>
-                </div>
-                <div className="rounded-lg px-3 py-2" style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.07)' }}>
-                  <p className="text-slate-500 mb-0.5">함정해제</p>
-                  <p className="text-purple-300 font-bold text-sm">🔧 {m.trap_disarm}</p>
-                </div>
-                <div className="rounded-lg px-3 py-2" style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.07)' }}>
-                  <p className="text-slate-500 mb-0.5">협동심</p>
-                  <p className="text-green-300 font-bold text-sm">🤝 {m.traits.cooperation}</p>
-                </div>
-                <div className="rounded-lg px-3 py-2" style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.07)' }}>
-                  <p className="text-slate-500 mb-0.5">컨디션</p>
-                  <p className={`font-bold text-sm ${m.condition >= 70 ? 'text-emerald-400' : m.condition >= 40 ? 'text-amber-400' : 'text-red-400'}`}>💪 {m.condition}%</p>
+                  <p className="text-sm mt-0.5" style={{ color: '#d0b988' }}>{CLASS_ICONS[m.class]} {m.class} · {m.race} · {m.age}세</p>
+                  <p className="text-xs mt-0.5" style={{ color: '#a8bea2' }}>{RACE_BONUS_DESC[m.race]}</p>
                 </div>
               </div>
-              <div className="flex justify-between items-center rounded-lg px-3 py-2 text-sm"
+              <div className="gm-hire-record grid grid-cols-2 gap-1.5 text-sm">
+                <p className="gm-hire-record-title col-span-2">능력 · 컨디션</p>
+                <div className="gm-hire-stat rounded-lg px-3 py-2">
+                  <StatAmount kind="power" amount={m.power} className="gm-hire-stat-value font-bold text-sm" iconSize={17} />
+                </div>
+                <div className="gm-hire-stat rounded-lg px-3 py-2">
+                  <StatAmount kind="trap" amount={m.trap_disarm} className="gm-hire-stat-value font-bold text-sm" iconSize={17} />
+                </div>
+                <div className="gm-hire-stat rounded-lg px-3 py-2">
+                  <StatAmount kind="cooperation" amount={m.traits.cooperation} className="gm-hire-stat-value font-bold text-sm" iconSize={17} />
+                </div>
+                <div className="gm-hire-stat rounded-lg px-3 py-2">
+                  <p className="gm-hire-stat-label mb-0.5">컨디션</p>
+                  <p className={`font-bold text-sm ${m.condition >= 70 ? 'text-emerald-800' : m.condition >= 40 ? 'text-amber-800' : 'text-red-800'}`}>💪 {m.condition}%</p>
+                </div>
+              </div>
+              <div className="gm-hire-cost flex justify-between items-center rounded-lg px-3 py-2 text-sm"
                 style={{ background: 'rgba(180,140,20,0.08)', border: '1px solid rgba(180,140,20,0.2)' }}>
-                <span className="text-amber-300 font-bold">고용비: {m.cost === 0 ? '무료' : `${m.cost}G`}</span>
-                <span style={{ color: 'rgba(180,130,50,0.7)' }}>일급 {MISSION_PAY_PER_DAY[m.grade] ?? 15}G/일</span>
+                <span className="text-amber-300 font-bold inline-flex items-center gap-1">고용비: {m.cost === 0 ? '무료' : <ResourceAmount kind="gold" amount={m.cost} iconSize={15} />}</span>
+                <span className="inline-flex items-center gap-1" style={{ color: 'rgba(230,211,174,0.9)' }}>일급 <ResourceAmount kind="gold" amount={MISSION_PAY_PER_DAY[m.grade] ?? 15} iconSize={14} /><span>/일</span></span>
               </div>
               {!canHire && (
                 <p className="text-sm text-center text-red-400">
-                  {activeMercCount >= maxHireCap(roomLevels['식당'] ?? 1) ? '식당 용량 초과 — 식당을 업그레이드하세요' : `골드 부족 (보유 ${state.gold}G)`}
+                  {activeMercCount >= maxHireCap(roomLevels['식당'] ?? 1) ? '식당 용량 초과 — 식당을 업그레이드하세요' : <span className="inline-flex items-center gap-1">골드 부족 (보유 <ResourceAmount kind="gold" amount={state.gold} iconSize={14} />)</span>}
                 </p>
               )}
-              <div className="flex gap-2 mt-1">
+              <div className="gm-hire-actions flex gap-2 mt-1">
                 <button
                   onClick={() => { dismissArrival(m.id); setPreviewArrival(null) }}
                   className="flex-1 rounded-xl py-2 text-sm font-bold transition hover:brightness-125"
-                  style={{ background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.3)', color: 'rgba(239,68,68,0.85)' }}>
+                  style={{ background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.3)', color: '#efb3a9' }}>
                   ✕ 거절
                 </button>
                 <button
@@ -3431,10 +2816,10 @@ function App() {
           s.passiveIds.every(pid => (m.passives ?? []).includes(pid))
         )
         return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75"
+          <div className="gm-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/75"
             onClick={() => setRoomMercPreview(null)}>
             <div className="rounded-2xl p-5 flex flex-col gap-3 overflow-y-auto"
-              style={{ width: 340, maxHeight: '85vh', background: '#0d0b1a',
+              style={{ width: 340, maxHeight: 'calc(var(--gm-height) * 0.85)', background: '#0d0b1a',
                 border: `2px solid ${m.grade === 'S' ? 'rgba(217,70,239,0.6)' : m.grade === 'A' ? 'rgba(251,191,36,0.55)' : m.grade === 'B' ? 'rgba(52,211,153,0.5)' : 'rgba(100,70,180,0.4)'}`,
                 boxShadow: m.grade === 'S' ? '0 0 30px rgba(217,70,239,0.2)' : m.grade === 'A' ? '0 0 25px rgba(251,191,36,0.15)' : '0 8px 30px rgba(0,0,0,0.6)' }}
               onClick={e => e.stopPropagation()}>
@@ -3548,10 +2933,15 @@ function App() {
 
       {/* ── Quest Modal (left-side panel) ─────────────── */}
       {showQuestModal && (
-        <div className="gm-panel-shell fixed left-2 bottom-2 z-30 flex flex-col overflow-hidden rounded-2xl"
+        <div className="gm-contract-panel gm-panel-shell fixed left-2 bottom-2 z-30 flex flex-col overflow-hidden rounded-2xl"
           style={{ top: 56, width: '40%', maxWidth: 620 }}>
           {/* ── 패널 헤더 ── */}
-          <div className="gm-panel-titlebar flex-shrink-0">
+          <div
+            className="gm-panel-titlebar flex-shrink-0"
+            role="region"
+            aria-label="계약 안내와 편성 조작"
+            tabIndex={0}
+          >
             {/* 타이틀 행 */}
             <div className="flex items-center justify-between px-4 pt-3 pb-2 gap-2">
               <div className="flex items-center gap-2 min-w-0 overflow-hidden">
@@ -3571,6 +2961,22 @@ function App() {
               </button>
             </div>
             {/* 탭 행 */}
+            {currentLearningQuest && <div className="px-4 pb-3 text-sm text-stone-200 leading-relaxed">
+              <p className="font-bold text-amber-100">학습 {currentLearningQuest.index + 1}/6 · {currentLearningQuest.title}</p>
+              <ReceptionCueInline cue={getReceptionCue(learningProgress, 'quest')} onAction={handleLearningAction} />
+              <details className="mt-1">
+                <summary className="cursor-pointer text-xs text-stone-400">자세한 설명</summary>
+                <p className="text-xs mt-1">{currentLearningQuest.detail}</p>
+              </details>
+              {['prepare', 'dispatch', 'redispatch'].includes(currentLearningQuest.id) && <label className="block mt-2 text-xs text-stone-300">
+                편성할 용병 선택
+                <select aria-label="학습 편성 용병" value={selectedMercId ?? ''} onChange={e => setSelectedMercId(e.target.value || null)} className="block mt-1 w-full p-2 text-sm bg-stone-950 text-stone-100 border border-stone-600">
+                  <option value="">용병을 선택하세요</option>
+                  {mercs.filter(m => m.status === '대기중' && m.condition >= 10 && !deployedMercIds.has(m.id) && !pendingMercIds.has(m.id)).map(m => <option key={m.id} value={m.id}>{m.name} · {m.class} · {m.element} · 컨디션 {m.condition}</option>)}
+                </select>
+                {selectedMercId && <span className="block mt-1 break-words">선택: {mercs.find(m => m.id === selectedMercId)?.name}</span>}
+              </label>}
+            </div>}
             <div className="flex px-4 gap-1">
               {(['quests', 'buildings'] as const).map(tab => (
                 <button key={tab} onClick={() => setActiveTab(tab)}
@@ -3629,14 +3035,14 @@ function App() {
                                   </div>
                                   <span className="text-xs font-bold text-sky-300 tabular-nums">⏱ {formatTimeLeft(aq.completesAt)}</span>
                                   <button onClick={() => instantCompleteQuest(aq.questId)}
-                                    className="text-xs rounded px-1.5 py-0.5 font-bold transition hover:brightness-125"
+                                    className="inline-flex items-center gap-1 text-xs rounded px-1.5 py-0.5 font-bold transition hover:brightness-125"
                                     style={{
                                       background: state.crystals >= 1 ? 'rgba(139,92,246,0.2)' : 'rgba(255,255,255,0.04)',
                                       border: `1px solid ${state.crystals >= 1 ? 'rgba(139,92,246,0.5)' : 'rgba(255,255,255,0.08)'}`,
                                       color: state.crystals >= 1 ? '#c4b5fd' : 'rgba(100,100,100,0.5)',
                                       cursor: state.crystals >= 1 ? 'pointer' : 'not-allowed',
                                     }}>
-                                    💎×1
+                                    <span>즉시 완료</span><ResourceAmount kind="crystal" amount={1} iconSize={13} />
                                   </button>
                                 </div>
                               </div>
@@ -3644,6 +3050,8 @@ function App() {
                                 <div className="h-full rounded-full transition-all" style={{ width: `${pct}%`, background: 'linear-gradient(90deg,#0284c7,#38bdf8)' }} />
                               </div>
                               <div className="flex flex-wrap gap-1">
+                                <LiveDispatchPreview key={aq.dispatchId ?? aq.questId} contract={aq} progress={learningProgress} roster={mercs} day={state.day} deployedIds={deployedMercIds} pendingIds={pendingMercIds}
+                                  readRisk={party => getLiveDispatchRisk(quest, party)} />
                                 {aq.assignedMercIds.map(mid => {
                                   const m = mercs.find(x => x.id === mid)
                                   if (!m) return null
@@ -3667,11 +3075,18 @@ function App() {
                 </div>
 
                 {/* ── 수주 가능 섹션 (스크롤) ── */}
-                <div className="flex-1 overflow-y-auto p-3">
+                <div
+                  className="flex-1 overflow-y-auto p-3"
+                  role="region"
+                  tabIndex={0}
+                  aria-label="수주 가능한 계약 목록"
+                >
+                  <ContractFollowupNotice state={contractFollowup} />
                   <p className="text-sm font-bold mb-2 px-1 py-0.5 rounded"
                     style={{ color: 'rgba(200,160,60,0.9)', background: 'rgba(180,100,20,0.15)', display: 'inline-block' }}>
                     📋 수주 가능 {questPool.filter(id => !activeQuests.some(aq => aq.questId === id)).length}건
                   </p>
+                  <p className="mb-2 px-1 text-xs leading-relaxed text-stone-300 break-words">육성은 기본 위험·소모가 낮은 의뢰, 전문 대응은 함정·장기전·전열 판단이 필요한 의뢰입니다. 실제 위험은 현재 편성에 따라 달라지며 성공을 보장하지 않습니다.</p>
                   <div className="space-y-2">
                     {questPool
                       .map(id => ALL_QUESTS.find(q => q.id === id))
@@ -3679,11 +3094,15 @@ function App() {
                       .map(quest => {
                         const assigned = pendingAssign[quest.id] ?? []
                         const filledSlots = assigned.filter(Boolean)
-                        const canLaunch = filledSlots.length >= 1
-                        const totalAssignedEff = filledSlots.map(id => mercs.find(m => m.id === id)).filter(Boolean).reduce((s, m) => s + effPowerVs(m!, quest.element), 0)
+                        const rotationMercs = mercs.filter(m => filledSlots.includes(m.id) && getRepeatDispatchDrain(m, state.day) > 0)
+                        const canLaunch = filledSlots.length >= 1 && rotationMercs.every(m => m.condition - REPEAT_DISPATCH_DRAIN >= 10)
+                        const projectedMercs = rotationMercs.length === 0 ? mercs : mercs.map(m => filledSlots.includes(m.id)
+                          ? { ...m, condition: Math.max(0, m.condition - getRepeatDispatchDrain(m, state.day)) }
+                          : m)
+                        const successRate = filledSlots.length > 0 ? calcSuccessRate(quest, filledSlots, projectedMercs) : 0
+                        const assignedMercs = filledSlots.map(id => projectedMercs.find(m => m.id === id)).filter(Boolean) as Mercenary[]
+                        const totalAssignedEff = assignedMercs.reduce((total, mercenary) => total + effPowerVs(mercenary, quest.element), 0)
                         const powerRatio = Math.min(1, totalAssignedEff / quest.difficulty)
-                        const successRate = filledSlots.length > 0 ? calcSuccessRate(quest, filledSlots, mercs) : 0
-                        const assignedMercs = filledSlots.map(id => mercs.find(m => m.id === id)).filter(Boolean) as Mercenary[]
                         const maxDeathRisk = assignedMercs.length > 0
                           ? Math.max(...assignedMercs.map(m => calcMercDeathRisk(quest, m, assignedMercs)))
                           : quest.deathRisk
@@ -3723,6 +3142,8 @@ function App() {
                                 <div className="flex items-center gap-1.5 flex-wrap flex-1 min-w-0">
                                   <span className={`text-sm leading-none ${ELEMENT_COLOR[quest.element]}`}>{ELEMENT_ICON[quest.element]}</span>
                                   <p className="text-xs font-bold text-white">{quest.name}</p>
+                                  {followupBonusFor(contractFollowup, quest.id) > 0 && <span className="rounded border border-amber-600/50 px-1.5 py-0.5 text-xs text-amber-100 inline-flex items-center gap-1">후속 지원 · 성공 시 <ResourceAmount kind="gold" amount={followupBonusFor(contractFollowup, quest.id)} prefix="+" iconSize={13} /></span>}
+                                  {questOfferPurpose(quest) && <span className="rounded border border-amber-800/50 px-1.5 py-0.5 text-xs text-amber-100">{questOfferPurpose(quest) === 'growth' ? '육성 · 낮은 기본 위험' : '전문 대응'}</span>}
                                   {quest.trapFocus && (
                                     <span className="text-xs font-bold px-1 py-0.5 rounded-full" style={{ background: 'rgba(147,51,234,0.2)', color: '#c4b5fd', border: '1px solid rgba(147,51,234,0.3)' }}>🔧</span>
                                   )}
@@ -3743,23 +3164,25 @@ function App() {
                             {/* Reward row */}
                             <div className="flex gap-1 text-xs px-2 py-1.5 flex-wrap" style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
                               <span className="rounded px-1 py-0.5 font-semibold" style={{ background: 'rgba(239,68,68,0.08)', color: '#fdba74' }}>👹 {monsterEncounter.label}</span>
-                              <span className="rounded px-1 py-0.5 font-semibold" style={{ background: 'rgba(251,191,36,0.1)', color: '#fbbf24' }}>+{quest.reward.gold}G</span>
+                              <ResourceAmount kind="gold" amount={quest.reward.gold} prefix="+" iconSize={13} className="rounded px-1 py-0.5 font-semibold" />
                               <span className="rounded px-1 py-0.5 font-semibold" style={{ background: 'rgba(217,70,239,0.1)', color: '#e879f9' }}>+{quest.reward.fame}⭐</span>
                               <span className="rounded px-1 py-0.5 font-semibold" style={{ background: 'rgba(14,165,233,0.1)', color: '#7dd3fc' }}>+{quest.reward.exp}XP</span>
                               <span className="rounded px-1 py-0.5 ml-auto font-semibold" style={{ background: 'rgba(239,68,68,0.1)', color: '#fca5a5' }}>☠{Math.round(quest.deathRisk * 100)}%</span>
                             </div>
                             <div className="px-2 pt-1.5">
+                            {rotationMercs.length > 0 && <p className="mb-1 break-words text-xs text-amber-200">당일 연속 파견 · {rotationMercs.map(m => m.name).join(', ')} 컨디션 -{REPEAT_DISPATCH_DRAIN}. {canLaunch ? '교대하거나 감수할 수 있습니다.' : '컨디션 10을 확보하려면 교대가 필요합니다.'}</p>}
                             {/* Wage preview */}
                             {filledSlots.length > 0 && (() => {
                               const wageCost = filledSlots.reduce((s, id) => {
                                 const m = mercs.find(x => x.id === id)
                                 return s + (m ? (MISSION_PAY_PER_DAY[m.grade] ?? 15) * quest.duration : 0)
                               }, 0)
-                              const net = quest.reward.gold - wageCost
+                              const supportGold = followupBonusFor(contractFollowup, quest.id)
+                              const net = supportGold > 0 ? Math.max(0, quest.reward.gold - wageCost) + supportGold : quest.reward.gold - wageCost
                               return (
                                 <div className="flex gap-2 text-xs mb-1.5">
-                                  <span className="text-orange-400">급여 -{wageCost}G</span>
-                                  <span className={net >= 0 ? 'text-emerald-400' : 'text-red-400'}>순이익 {net >= 0 ? '+' : ''}{net}G</span>
+                                  <span className="text-orange-400 inline-flex items-center gap-1">급여 <ResourceAmount kind="gold" amount={wageCost} prefix="-" iconSize={13} /></span>
+                                  <span className={`${net >= 0 ? 'text-emerald-400' : 'text-red-400'} inline-flex items-center gap-1`}>{supportGold > 0 ? '성공 시 길드 수입 (지원 포함)' : '순이익'} <ResourceAmount kind="gold" amount={Math.abs(net)} prefix={net >= 0 ? '+' : '-'} iconSize={13} /></span>
                                 </div>
                               )
                             })()}
@@ -3776,6 +3199,9 @@ function App() {
                                 }} />
                               </div>
                             </div>
+                            {currentLearningQuest?.id === 'redispatch' && filledSlots.length > 0 && <LearningDispatchComparison
+                              progress={learningProgress} selected={assignedMercs} roster={mercs}
+                              onReason={reason => setLearningProgress(prev => advanceLearningProgress(prev, { type: 'decisionReason', reason }))} />}
                             {/* Quest requirements vs current party */}
                             <section className="mb-1.5 overflow-hidden rounded-lg"
                               aria-label={`${quest.name} 출정 준비 비교`}
@@ -3883,7 +3309,9 @@ function App() {
                                   ? calcMercDeathRisk(quest, assignedMerc, partyForRisk) : null
                                 const elemMatch = assignedMerc && assignedMerc.element === quest.element
                                 return (
-                                  <div key={si}
+                                  <div key={si} role="button" tabIndex={0}
+                                    aria-label={`${quest.name} 편성 ${si + 1} · ${assignedMerc ? `${assignedMerc.name} 배치 해제` : selectedMercId ? '선택 용병 배치' : '용병 선택 필요'}`}
+                                    onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click() } }}
                                     onClick={() => { if (assignedMerc) unassignMerc(quest.id, si); else if (selectedMercId) assignMerc(quest.id, si) }}
                                     onDragOver={e => e.preventDefault()}
                                     onDrop={e => {
@@ -3914,7 +3342,7 @@ function App() {
                                       <>
                                         <div className="flex items-center gap-0.5 min-w-0">
                                           <span className="flex-shrink-0 text-sm">{RACE_ICONS[assignedMerc.race]}</span>
-                                          <span className="text-xs text-white truncate flex-1 min-w-0">{assignedMerc.name}</span>
+                                          <span className="text-xs text-white break-words flex-1 min-w-0">{assignedMerc.name}</span>
                                           <span className={`flex-shrink-0 text-xs ${ELEMENT_COLOR[assignedMerc.element]}`}>{ELEMENT_ICON[assignedMerc.element]}</span>
                                         </div>
                                         {mercDeathRisk !== null && (
@@ -4060,7 +3488,7 @@ function App() {
                         </div>
                         {!atMax && (
                           <button onClick={() => upgradeBuilding(id)} disabled={!canAfford}
-                            className="gm-button-primary rounded-lg px-3 py-1.5 text-sm font-bold transition flex-shrink-0"
+                            className="gm-button-primary inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-sm font-bold transition flex-shrink-0"
                             style={{
                               background: canAfford ? 'linear-gradient(135deg,#064e3b,#059669)' : 'rgba(255,255,255,0.04)',
                               color: canAfford ? '#6ee7b7' : 'rgba(100,100,100,0.4)',
@@ -4068,7 +3496,7 @@ function App() {
                               boxShadow: canAfford ? '0 0 8px rgba(16,185,129,0.15)' : 'none',
                               cursor: canAfford ? 'pointer' : 'not-allowed'
                             }}>
-                            {isBuilt ? `↑ ${cost}G` : `건설 ${cost}G`}
+                            {isBuilt ? <><span>↑</span><ResourceAmount kind="gold" amount={cost} iconSize={14} /></> : <><span>건설</span><ResourceAmount kind="gold" amount={cost} iconSize={14} /></>}
                           </button>
                         )}
                         {atMax && <span className="text-sm font-bold px-2 py-1 rounded-lg flex-shrink-0" style={{ background: 'rgba(251,191,36,0.1)', color: '#fbbf24', border: '1px solid rgba(251,191,36,0.2)' }}>MAX</span>}
@@ -4092,7 +3520,7 @@ function App() {
 
       {/* ── Merc Modal ─────────────────────────────────── */}
       {showMercModal && (
-        <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/80 p-4 pt-12 overflow-y-auto"
+        <div className="gm-dialog-backdrop fixed inset-0 z-50 flex items-start justify-center bg-black/80 p-4 pt-12 overflow-y-auto"
           onClick={() => setShowMercModal(false)}>
           <div className="gm-modal-frame w-full max-w-3xl rounded-2xl flex flex-col gap-3 p-4"
             onClick={e => e.stopPropagation()}>
@@ -4100,9 +3528,10 @@ function App() {
               <h2 className="text-base font-bold text-white">👥 길드 용병 목록 <span className="text-sm text-slate-400 font-normal">({mercs.length}명)</span></h2>
               <button onClick={() => setShowMercModal(false)} className="text-slate-400 hover:text-white text-lg leading-none px-2">×</button>
             </div>
-            <div className="grid gap-2" style={{ gridTemplateColumns: '1fr 1fr' }}>
+            <ReceptionCueInline cue={getReceptionCue(learningProgress, 'roster')} onAction={handleLearningAction} />
+            <div className="gm-roster-grid grid gap-3">
               {/* 용병 목록 */}
-              <div className="space-y-1.5 overflow-y-auto" style={{ maxHeight: 600 }}>
+              <div className="gm-roster-list space-y-1.5 overflow-y-auto" style={{ maxHeight: 600 }}>
                 {mercs.length === 0 && <p className="text-sm text-slate-600 text-center py-8">용병이 없습니다</p>}
                 {mercs.map(m => {
                   const canDrag = m.status === '대기중' && !deployedMercIds.has(m.id)
@@ -4180,10 +3609,10 @@ function App() {
                         { l: '함정해제', v: selectedMercDetail.trap_disarm, c: selectedMercDetail.trap_disarm >= 30 ? 'text-purple-300' : 'text-slate-400', bold: false },
                         { l: '생존율', v: Math.round(selectedMercDetail.stats.생존율 * (0.4 + 0.6 * selectedMercDetail.condition / 100)), c: 'text-emerald-300', bold: false },
                         { l: '경험치', v: `${selectedMercDetail.experience}/${selectedMercDetail.expToNext}`, c: 'text-amber-300', bold: false },
-                        { l: '미션 급여', v: `${MISSION_PAY_PER_DAY[selectedMercDetail.grade] ?? 4}G/일`, c: 'text-amber-300', bold: false },
-                        { l: '사망 보상금', v: `${selectedMercDetail.deathCost}G`, c: 'text-red-400', bold: false },
+                        { l: '미션 급여', v: <span className="inline-flex items-center gap-0.5"><ResourceAmount kind="gold" amount={MISSION_PAY_PER_DAY[selectedMercDetail.grade] ?? 4} iconSize={13} /><span>/일</span></span>, c: 'text-amber-300', bold: false },
+                        { l: '사망 보상금', v: <ResourceAmount kind="gold" amount={selectedMercDetail.deathCost} iconSize={13} />, c: 'text-red-400', bold: false },
                         ...(selectedMercDetail.status === '영혼' ? [
-                          { l: '소생 비용', v: `${reviveCost(selectedMercDetail)}G`, c: 'text-emerald-300', bold: true },
+                          { l: '소생 비용', v: <ResourceAmount kind="gold" amount={reviveCost(selectedMercDetail)} iconSize={13} />, c: 'text-emerald-300', bold: true },
                           { l: '소생 확률', v: `${reviveChance(selectedMercDetail)}%`, c: 'text-purple-300', bold: true },
                         ] : []),
                         { l: '나이', v: `${selectedMercDetail.age}세`, c: 'text-slate-300', bold: false },
@@ -4194,10 +3623,18 @@ function App() {
                             borderRight: idx % 2 === 0 ? '1px solid rgba(255,255,255,0.04)' : 'none'
                           }}>
                           <span style={{ color: 'rgba(130,130,150,0.7)' }}>{l}</span>
-                          <span className={`${c} ${bold ? 'font-bold' : 'font-semibold'}`}>{String(v)}</span>
+                          <span className={`${c} ${bold ? 'font-bold' : 'font-semibold'}`}>{v}</span>
                         </div>
                       ))}
                     </div>
+                    {selectedMercDetail.status === '부상' && (() => {
+                      const recovery = previewInjuryRecovery(selectedMercDetail.condition, buildings.infirmary)
+                      return <p className="text-sm text-amber-200 mt-3 leading-relaxed">부상 회복: 컨디션 {recovery.threshold} 이상인 다음 일일 처리에 파견 가능. 자연 회복 +{recovery.perDay}/실제 하루, 추가 회복 없이 약 {recovery.daysNeeded}회 처리 필요. 특별보수로 컨디션을 올려도 부상 해제는 다음 일일 처리입니다.</p>
+                    })()}
+                    {selectedMercDetail.status === '영혼' && (() => {
+                      const revival = previewRevive(selectedMercDetail, buildings.infirmary)
+                      return <p className="text-sm text-amber-200 mt-3 leading-relaxed">소생은 실패해도 비용이 소모됩니다. 성공 시 부상 · HP {revival.hp} · 컨디션 {revival.condition} · 호감도 {selectedMercDetail.favorability}→{revival.favorabilityAfter}. 바로 파견할 수 없으며, 추가 회복 없이 약 {revival.recovery.daysNeeded}회 일일 처리가 필요합니다.</p>
+                    })()}
                     {/* 장비 섹션 */}
                     <div className="mt-3 border-t pt-3" style={{ borderColor: 'rgba(255,255,255,0.08)' }}>
                       <div className="flex justify-between items-center mb-1">
@@ -4289,7 +3726,9 @@ function App() {
                             border: `1px solid ${frozen ? 'rgba(14,165,233,0.3)' : 'rgba(99,102,241,0.3)'}`,
                             cursor: frozen ? 'default' : 'pointer'
                           }}>
-                          {frozen ? `🧊 나이 동결 중 (${remainDays}일 남음)` : `🧊 나이 동결 (-3💎) — 현재 ${selectedMercDetail.age}세`}
+                          {frozen
+                            ? <span>🧊 나이 동결 중 ({remainDays}일 남음)</span>
+                            : <span className="inline-flex items-center justify-center gap-1">🧊 나이 동결 · 현재 {selectedMercDetail.age}세 <ResourceAmount kind="crystal" amount={3} prefix="-" iconSize={14} /></span>}
                         </button>
                       )
                     })()}
@@ -4322,7 +3761,7 @@ function App() {
                       { l: '파견 중', v: `${mercs.filter(m => m.status === '파견중').length}명`, c: 'text-sky-300' },
                       { l: '부상', v: `${mercs.filter(m => m.status === '부상').length}명`, c: 'text-red-400' },
                       { l: '대기 중', v: `${mercs.filter(m => m.status === '대기중').length}명`, c: 'text-emerald-300' },
-                      { l: '미션급여 합계', v: `${mercs.reduce((s,m)=>(MISSION_PAY_PER_DAY[m.grade]??15)+s,0)}G/건`, c: 'text-amber-300' },
+                      { l: '미션급여 합계', v: <span className="inline-flex items-center gap-0.5"><ResourceAmount kind="gold" amount={mercs.reduce((s,m)=>(MISSION_PAY_PER_DAY[m.grade]??15)+s,0)} iconSize={13} /><span>/건</span></span>, c: 'text-amber-300' },
                       { l: '다음 도착', v: formatArrivalCountdown(nextArrivalTime, tickTime), c: 'text-slate-300' },
                     ].map(({ l, v, c }) => (
                       <div key={l} className="flex justify-between px-1">
@@ -4343,7 +3782,7 @@ function App() {
         const souls = mercs.filter(m => m.status === '영혼')
         const cap = roomLevels['길드마스터룸'] ?? 1
         return (
-          <div className="fixed inset-0 flex items-center justify-center bg-black/90" style={{ zIndex: 60 }}>
+          <div className="gm-dialog-backdrop fixed inset-0 flex items-center justify-center bg-black/90" style={{ zIndex: 60 }}>
             <div className="w-full max-w-sm rounded-2xl flex flex-col overflow-hidden"
               style={{ background: 'rgba(12,6,28,0.99)', border: '1px solid rgba(160,130,255,0.4)', boxShadow: '0 0 40px rgba(120,80,255,0.2)' }}>
               <div className="px-5 pt-5 pb-3 text-center flex-shrink-0">
@@ -4370,19 +3809,19 @@ function App() {
                     <div className="flex flex-col gap-1 flex-shrink-0">
                       <button onClick={() => reviveMerc(m.id)}
                         disabled={state.gold < reviveCost(m)}
-                        className="text-xs rounded px-2.5 py-1 font-bold transition hover:brightness-125"
+                        className="inline-flex items-center gap-1 text-xs rounded px-2.5 py-1 font-bold transition hover:brightness-125"
                         style={{
                           background: state.gold >= reviveCost(m) ? 'rgba(34,197,94,0.2)' : 'rgba(255,255,255,0.04)',
                           border: `1px solid ${state.gold >= reviveCost(m) ? 'rgba(34,197,94,0.4)' : 'rgba(255,255,255,0.06)'}`,
                           color: state.gold >= reviveCost(m) ? '#86efac' : 'rgba(80,80,80,0.4)',
                           cursor: state.gold >= reviveCost(m) ? 'pointer' : 'not-allowed',
                         }}>
-                        ✨ {reviveCost(m)}G · {reviveChance(m)}%
+                        <span>✨ 소생</span><ResourceAmount kind="gold" amount={reviveCost(m)} iconSize={13} /><span>· {reviveChance(m)}%</span>
                       </button>
                       <button onClick={() => ascendMerc(m.id)}
-                        className="text-xs rounded px-2.5 py-1 font-bold transition hover:brightness-125"
+                        className="inline-flex items-center gap-1 text-xs rounded px-2.5 py-1 font-bold transition hover:brightness-125"
                         style={{ background: 'rgba(160,130,255,0.2)', border: '1px solid rgba(160,130,255,0.4)', color: 'rgba(210,190,255,0.9)', cursor: 'pointer' }}>
-                        🕊 성불 +1💎
+                        <span>🕊 성불</span><ResourceAmount kind="crystal" amount={1} prefix="+" iconSize={13} />
                       </button>
                     </div>
                   </div>
@@ -4395,10 +3834,10 @@ function App() {
 
       {/* ── Log Modal ──────────────────────────────────── */}
       {showLogModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85"
+        <div className="gm-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/85"
           onClick={() => setShowLogModal(false)}>
           <div className="w-full max-w-lg rounded-2xl flex flex-col overflow-hidden"
-            style={{ background: 'rgba(8,6,20,0.98)', border: '1px solid rgba(255,255,255,0.1)', maxHeight: '80vh' }}
+            style={{ background: 'rgba(8,6,20,0.98)', border: '1px solid rgba(255,255,255,0.1)', maxHeight: 'calc(var(--gm-height) * 0.8)' }}
             onClick={e => e.stopPropagation()}>
 
             {battleResults.length === 0 ? (
@@ -4428,8 +3867,9 @@ function App() {
                   </div>
 
                   {/* 결과 헤드라인 */}
-                  <div className="flex flex-col items-center py-6 flex-shrink-0"
+                  <div className="relative flex flex-col items-center py-6 flex-shrink-0"
                     style={{ background: page.success ? 'rgba(34,197,94,0.06)' : 'rgba(239,68,68,0.06)' }}>
+                    <ReturnReportStamp key={battleResultPage} success={page.success} quiet={resultSections.some(s => s.key === 'deaths' || s.key === 'injuries')} snapshot={getReturnSnapshot(page)} />
                     <span className="text-5xl mb-2">{page.success ? '✅' : '❌'}</span>
                     <p className="text-base font-extrabold text-white">{page.questName}</p>
                     <p className={`text-sm font-bold mt-0.5 ${page.success ? 'text-emerald-400' : 'text-red-400'}`}>
@@ -4467,6 +3907,20 @@ function App() {
                     })}
                   </div>
 
+                  {currentLearningQuest?.id === 'result' && learningProgress.result && page.questName === learningProgress.result.questName && JSON.stringify(page.lines) === JSON.stringify(learningProgress.result.lines) && (
+                    <div className="px-4 py-3 border-t border-stone-600/40">
+                      <ReceptionCueInline cue={getReceptionCue(learningProgress, 'result')} onAction={handleLearningAction} />
+                      <p className="text-sm text-stone-300 my-2">무엇을 얻었고 누가 지쳤는지 확인했다면, 다음 파견에 보낼 용병의 상태를 점검하세요.</p>
+                      <button className="gm-button-chrome w-full px-3 py-2 text-sm font-bold text-amber-100" onClick={() => {
+                        const questId = learningProgress.firstQuestId
+                        if (questId) setLearningProgress(prev => advanceLearningProgress(prev, { type: 'resultRead', questId }))
+                        setShowLogModal(false)
+                        setSelectedMercDetail(null)
+                        setRoomMercPreview(null)
+                        setShowMercModal(true)
+                      }}>내용 확인 · 다음 용병 점검</button>
+                    </div>
+                  )}
                   {/* 네비게이션 */}
                   <div className="flex items-center justify-between px-4 py-3 flex-shrink-0"
                     style={{ borderTop: '1px solid rgba(255,255,255,0.07)' }}>
@@ -4509,11 +3963,12 @@ function App() {
       {/* ── Special Bonus Decision ───────────────────── */}
       {pendingBonusOffers[0] && (() => {
         const offer = pendingBonusOffers[0]
+        const preview = previewSpecialBonus(offer, mercs)
         const canPay = state.gold >= offer.cost
         const survivorCount = offer.participantIds.filter(id => mercs.some(m => m.id === id && m.status !== '영혼')).length
         return (
-          <div className="fixed inset-0 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.82)', zIndex: 70 }}>
-            <div className="rounded-2xl p-5" style={{ background: '#171827', border: '1px solid rgba(251,191,36,0.32)', maxWidth: 460, width: '92vw' }}>
+          <div className="gm-dialog-backdrop fixed inset-0 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.82)', zIndex: 70 }}>
+            <div className="rounded-2xl p-5 overflow-y-auto" style={{ background: '#171827', border: '1px solid rgba(251,191,36,0.32)', maxWidth: 560, width: 'calc(var(--gm-width) * 0.92)', maxHeight: 'calc(var(--gm-height) * 0.85)' }}>
               <div className="text-center mb-4">
                 <div className="text-3xl mb-1">🎁</div>
                 <div className="text-white font-extrabold text-xl">특별보수 결정</div>
@@ -4524,19 +3979,31 @@ function App() {
                 {offer.reasons.map(reason => <div key={reason} className="text-amber-200">• {reason}</div>)}
               </div>
               <div className="rounded-xl p-3 mb-3 text-sm space-y-1" style={{ background: 'rgba(34,197,94,0.08)', border: '1px solid rgba(34,197,94,0.22)' }}>
-                <div className="font-bold text-emerald-300">지급 시 · {offer.cost}G</div>
+                <div className="font-bold text-emerald-300 inline-flex items-center gap-1">지급 시 · <ResourceAmount kind="gold" amount={offer.cost} iconSize={15} /></div>
                 <div className="text-slate-300">충성 +{offer.loyaltyGain} · 사기 +{offer.moraleGain} · 컨디션 +{offer.conditionRecovery}</div>
-                <div className="text-xs text-slate-500">보유 골드 {state.gold}G</div>
+                <div className="text-xs text-slate-500 inline-flex items-center gap-1">보유 <ResourceAmount kind="gold" amount={state.gold} iconSize={13} /></div>
               </div>
               <div className="rounded-xl p-3 mb-4 text-sm space-y-1" style={{ background: 'rgba(239,68,68,0.07)', border: '1px solid rgba(239,68,68,0.2)' }}>
                 <div className="font-bold text-red-300">미지급 시</div>
                 <div className="text-slate-300">충성 -{offer.withheldLoyaltyLoss} · 사기 -{offer.withheldMoraleLoss} · 컨디션 -{offer.withheldConditionLoss}</div>
               </div>
+              <div className="text-sm space-y-2 mb-4" aria-label="특별보수 후 다음 파견">
+                <p className="font-bold text-white">다음 파견 · 실제 컨디션 변화</p>
+                {preview.length === 0 && <p className="text-slate-300">대상 생존자가 없습니다. 지급해도 회복되는 용병이 없습니다.</p>}
+                {preview.map(row => <div key={row.id} className="rounded p-2 bg-white/5 break-words">
+                  <p className="font-bold text-amber-200">{row.name} · 현재 {row.before}</p>
+                  <p>지급 {row.before}→{row.paidAfter} · {row.paidBlocked ? '파견 불가' : '파견 가능'}</p>
+                  <p>미지급 {row.before}→{row.withheldAfter} · {row.withheldBlocked ? '파견 불가' : '파견 가능'}</p>
+                  {row.injured && <p className="text-amber-300">부상 유지 · 컨디션 60 이상인 다음 일일 처리에 해제</p>}
+                </div>)}
+                <p className="text-xs text-slate-400">컨디션 10 미만 또는 부상·파견 중이면 출정할 수 없습니다. 컨디션은 0~100 범위로 적용됩니다.</p>
+                <button onClick={() => setShowSaveModal(true)} className="rounded border border-slate-500 px-3 py-2 text-slate-200">결정 전 저장 / 불러오기</button>
+              </div>
               <div className="flex gap-3">
                 <button onClick={() => resolveSpecialBonus(true)} disabled={!canPay}
-                  className="flex-1 py-2.5 rounded-lg font-extrabold text-sm"
+                  className="flex-1 inline-flex items-center justify-center gap-1 py-2.5 rounded-lg font-extrabold text-sm"
                   style={{ background: canPay ? 'rgba(34,197,94,0.3)' : 'rgba(80,80,80,0.2)', border: `1px solid ${canPay ? 'rgba(34,197,94,0.5)' : 'rgba(120,120,120,0.15)'}`, color: canPay ? '#86efac' : '#64748b', cursor: canPay ? 'pointer' : 'not-allowed' }}>
-                  {canPay ? `${offer.cost}G 지급` : '골드 부족'}
+                  {canPay ? <><span>지급</span><ResourceAmount kind="gold" amount={offer.cost} iconSize={14} /></> : '골드 부족'}
                 </button>
                 <button onClick={() => resolveSpecialBonus(false)} className="flex-1 py-2.5 rounded-lg font-bold text-sm"
                   style={{ background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.25)', color: '#fca5a5' }}>
@@ -4551,19 +4018,19 @@ function App() {
       {manualBonusMercId && (() => {
         const target = mercs.find(m => m.id === manualBonusMercId)
         if (!target) return null
-        return <div className="fixed inset-0 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.8)', zIndex: 72 }}>
+        return <div className="gm-dialog-backdrop fixed inset-0 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.8)', zIndex: 72 }}>
           <div className="rounded-2xl p-5 w-[420px] max-w-[92vw]" style={{ background: '#171827', border: '1px solid rgba(245,158,11,0.35)' }}>
             <div className="flex justify-between items-center mb-4"><div><h2 className="text-white font-bold text-lg">🎁 특별보수 지급</h2><p className="text-sm text-amber-300">{target.name} · 현재 충성 {target.loyalty ?? 50}</p></div><button onClick={() => setManualBonusMercId(null)} className="text-slate-400">✕</button></div>
             <div className="space-y-2">{MANUAL_BONUS_TIERS.map(tier => <button key={tier.id} onClick={() => grantManualBonus(tier)} disabled={state.gold < tier.cost}
               className="w-full rounded-xl p-3 text-left disabled:opacity-40" style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)' }}>
-              <div className="flex justify-between"><span className="font-bold text-white">{tier.label}</span><span className="font-bold text-amber-300">{tier.cost}G</span></div>
+              <div className="flex justify-between"><span className="font-bold text-white">{tier.label}</span><ResourceAmount kind="gold" amount={tier.cost} className="font-bold text-amber-300" iconSize={14} /></div>
               <p className="text-xs text-slate-400 mt-1">충성 +{tier.loyalty} · 사기 +{tier.morale} · 컨디션 +{tier.condition}</p>
             </button>)}</div>
           </div>
         </div>
       })()}
 
-      {showLootWarehouse && <div className="fixed inset-0 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.82)', zIndex: 71 }}>
+      {showLootWarehouse && <div className="gm-dialog-backdrop fixed inset-0 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.82)', zIndex: 71 }}>
         <div className="rounded-2xl p-5 w-[620px] max-w-[94vw] max-h-[86vh] overflow-y-auto" style={{ background: '#171827', border: '1px solid rgba(34,197,94,0.3)' }}>
           <div className="flex justify-between items-center mb-4"><div><h2 className="text-white font-bold text-xl">🎒 전리품 창고</h2><p className="text-xs text-slate-400">퀘스트 부산물과 고유 아이템이 영구 보관됩니다.</p></div><button onClick={() => setShowLootWarehouse(false)} className="text-slate-400">✕</button></div>
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 mb-5">{Object.entries(questMaterials).map(([id, quantity]) => <div key={id} className="rounded-lg p-2 text-center" style={{ background: 'rgba(255,255,255,0.05)' }}><p className="text-xs text-slate-400">{QUEST_MATERIAL_NAMES[id as keyof QuestMaterialStock]}</p><p className="text-lg font-bold text-emerald-300">{quantity}</p></div>)}</div>
@@ -4574,20 +4041,20 @@ function App() {
 
       {/* ── Pending Drop Modal ───────────────────────── */}
       {pendingDrop && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.75)' }}>
-          <div className="rounded-2xl p-5" style={{ background: '#1e2030', border: '1px solid rgba(255,255,255,0.1)', maxWidth: 380, width: '90vw' }}>
+        <div className="gm-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.75)' }}>
+          <div className="rounded-2xl p-5" style={{ background: '#1e2030', border: '1px solid rgba(255,255,255,0.1)', maxWidth: 380, width: 'calc(var(--gm-width) * 0.9)' }}>
             <div className="text-center mb-4">
               <div className="text-2xl mb-1">{pendingDrop.icon}</div>
               <div className="text-white font-bold text-lg">전리품 획득!</div>
               <div className="text-amber-300 font-bold mt-1">[{pendingDrop.name} {pendingDrop.grade}등급]</div>
               <div className="text-slate-400 text-sm mt-2 flex justify-center gap-3 flex-wrap">
-                {pendingDrop.powerBonus > 0 && <span>전력+{pendingDrop.powerBonus}</span>}
-                {pendingDrop.atkBonus > 0 && <span>공격+{pendingDrop.atkBonus}</span>}
-                {pendingDrop.trapBonus > 0 && <span>함정+{pendingDrop.trapBonus}</span>}
-                {pendingDrop.survBonus > 0 && <span>생존+{pendingDrop.survBonus}</span>}
+                {pendingDrop.powerBonus > 0 && <StatAmount kind="power" amount={pendingDrop.powerBonus} prefix="+" />}
+                {pendingDrop.atkBonus > 0 && <StatAmount kind="attack" amount={pendingDrop.atkBonus} prefix="+" />}
+                {pendingDrop.trapBonus > 0 && <StatAmount kind="trap" amount={pendingDrop.trapBonus} prefix="+" />}
+                {pendingDrop.survBonus > 0 && <StatAmount kind="survival" amount={pendingDrop.survBonus} prefix="+" />}
               </div>
               {pendingDrop.passive && <div className="text-purple-400 text-sm mt-1">{pendingDrop.passive.condition}</div>}
-              <div className="text-slate-500 text-xs mt-1">구매가: {pendingDrop.buyCost}G</div>
+              <div className="text-slate-500 text-xs mt-1 inline-flex items-center gap-1">구매가: <ResourceAmount kind="gold" amount={pendingDrop.buyCost} iconSize={13} /></div>
             </div>
             <div className="flex gap-3">
               <button
@@ -4699,9 +4166,9 @@ function App() {
       )}
       {/* ── Story Modal ──────────────────────────────── */}
       {showStoryModal && storyContent && (
-        <div className="fixed inset-0 flex items-center justify-center bg-black/95" style={{ zIndex: 70 }}>
+        <div className="gm-dialog-backdrop fixed inset-0 flex items-center justify-center bg-black/95" style={{ zIndex: 70 }}>
           <div className="w-full max-w-md rounded-2xl overflow-hidden flex flex-col"
-            style={{ background: 'linear-gradient(180deg,#0a0414 0%,#070210 100%)', border: '1px solid rgba(160,130,255,0.25)', boxShadow: '0 0 60px rgba(120,80,220,0.3)', maxHeight: '85vh' }}>
+            style={{ background: 'linear-gradient(180deg,#0a0414 0%,#070210 100%)', border: '1px solid rgba(160,130,255,0.25)', boxShadow: '0 0 60px rgba(120,80,220,0.3)', maxHeight: 'calc(var(--gm-height) * 0.85)' }}>
             {/* 상단 체인 배지 */}
             <div className="px-5 pt-5 pb-3 flex items-center gap-2" style={{ borderBottom: '1px solid rgba(160,130,255,0.15)' }}>
               <div className="flex-1">

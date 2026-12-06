@@ -1,0 +1,524 @@
+{
+  "schema_version": "1.0.0",
+  "game_id": "game-04",
+  "number": 4,
+  "name": "GuildManager",
+  "source_root": "C:/work/project-resume/games-latest/4_GM",
+  "gdd_files": [
+    "C:/work/project-resume/games-latest/4_GM/docs/GuildManager_GDD.md",
+    "C:/work/project-resume/games-latest/4_GM/docs/GuildManager_GDD.html",
+    "C:/work/project-resume/games-latest/4_GM/docs/GuildManager_기획서.html",
+    "C:/work/project-resume/games-latest/4_GM/docs/GuildManager_기획서.md"
+  ],
+  "status": {
+    "spec": "applied_to_gdd",
+    "runtime_added_this_task": true,
+    "pivot_execution": "generated_runtime_qa",
+    "source_integration": "implemented_verified",
+    "final_executable_updated": true
+  },
+  "core_loop": "용병 배치 → 계약 파견 → 시간/수정 즉시 정산 → 급여·사상자·길드 성장 관리.",
+  "run_unit": "현재 세션에서 수락된 계약 파견 1건. 동시에 진행되는 계약은 독립 run_id. 복원 후 정산은 run_id=null/observed_completion으로 구분.",
+  "existing_measurement": [
+    "Actual App.tsx ActiveQuest.dispatchId=crypto.randomUUID(), processCompletions, battleResults and quest log; save slots/migration persist active quests. Similar useGameLoop.ts is not imported by App.tsx; do not instrument both."
+  ],
+  "events": [
+    {
+      "name": "run_started",
+      "status": "implemented",
+      "trigger": "실제 상태 반영 뒤 관찰된 사건. 수집기 공통 이벤트는 공통 계약 참조.",
+      "hook": {
+        "file": "src/telemetry/observe.ts",
+        "symbol": "createGuildTelemetry.flush queued commit"
+      },
+      "fields": {
+        "mode_id": "string",
+        "difficulty_id": "string",
+        "stage_id": "string",
+        "previous_run_id": "string",
+        "quest_id": "string",
+        "party_size": "number"
+      },
+      "dedupe": "event_id 중복 제거; 소스 관찰/정산 경계에서 중복 방지. 저장 복원은 새로운 완료로 추정하지 않음."
+    },
+    {
+      "name": "run_ended",
+      "status": "implemented",
+      "trigger": "실제 상태 반영 뒤 관찰된 사건. 수집기 공통 이벤트는 공통 계약 참조.",
+      "hook": {
+        "file": "src/telemetry/observe.ts",
+        "symbol": "createGuildTelemetry.flush queued commit"
+      },
+      "fields": {
+        "outcome": "string",
+        "elapsed_ms": "number",
+        "reason": "string"
+      },
+      "dedupe": "event_id 중복 제거; 소스 관찰/정산 경계에서 중복 방지. 저장 복원은 새로운 완료로 추정하지 않음."
+    },
+    {
+      "name": "contract_resolved",
+      "status": "implemented",
+      "trigger": "실제 상태 반영 뒤 관찰된 사건. 수집기 공통 이벤트는 공통 계약 참조.",
+      "hook": {
+        "file": "src/telemetry/observe.ts",
+        "symbol": "createGuildTelemetry.flush queued commit"
+      },
+      "fields": {
+        "quest_id": "string",
+        "control": "string",
+        "entry_kind": "string",
+        "success": "boolean",
+        "gold_delta": "number",
+        "deaths": "number",
+        "party_size": "number"
+      },
+      "dedupe": "event_id 중복 제거; 소스 관찰/정산 경계에서 중복 방지. 저장 복원은 새로운 완료로 추정하지 않음."
+    },
+    {
+      "name": "upgrade_committed",
+      "status": "implemented",
+      "trigger": "실제 상태 반영 뒤 관찰된 사건. 수집기 공통 이벤트는 공통 계약 참조.",
+      "hook": {
+        "file": "src/telemetry/observe.ts",
+        "symbol": "createGuildTelemetry.flush queued commit"
+      },
+      "fields": {
+        "building_id": "string",
+        "cost": "number",
+        "level": "number"
+      },
+      "dedupe": "event_id 중복 제거; 소스 관찰/정산 경계에서 중복 방지. 저장 복원은 새로운 완료로 추정하지 않음."
+    },
+    {
+      "name": "session_started",
+      "status": "implemented",
+      "trigger": "실제 상태 반영 뒤 관찰된 사건. 수집기 공통 이벤트는 공통 계약 참조.",
+      "hook": {
+        "file": "src/telemetry/metrics.ts",
+        "symbol": "createGameMetrics"
+      },
+      "fields": {},
+      "dedupe": "event_id 중복 제거; 소스 관찰/정산 경계에서 중복 방지. 저장 복원은 새로운 완료로 추정하지 않음."
+    },
+    {
+      "name": "collector_health",
+      "status": "implemented",
+      "trigger": "실제 상태 반영 뒤 관찰된 사건. 수집기 공통 이벤트는 공통 계약 참조.",
+      "hook": {
+        "file": "src/telemetry/metrics.ts",
+        "symbol": "createGameMetrics"
+      },
+      "fields": {
+        "dropped_events": "number",
+        "invalid_events": "number",
+        "persistence_errors": "number",
+        "retained_events": "number"
+      },
+      "dedupe": "event_id 중복 제거; 소스 관찰/정산 경계에서 중복 방지. 저장 복원은 새로운 완료로 추정하지 않음."
+    }
+  ],
+  "runtime_event_schemas": {
+    "run_started": {
+      "quest_id": "string",
+      "party_size": "number"
+    },
+    "run_ended": {
+      "reason": "string"
+    },
+    "contract_resolved": {
+      "quest_id": "string",
+      "control": "string",
+      "entry_kind": "string",
+      "success": "boolean",
+      "gold_delta": "number",
+      "deaths": "number",
+      "party_size": "number"
+    },
+    "upgrade_committed": {
+      "building_id": "string",
+      "cost": "number",
+      "level": "number"
+    }
+  },
+  "source_hooks": [
+    {
+      "stage": "start",
+      "file": "src/App.tsx",
+      "symbol": "launchQuest → post-commit createGuildTelemetry.dispatch/flush"
+    },
+    {
+      "stage": "result",
+      "file": "src/App.tsx",
+      "symbol": "instantCompleteQuest (crystal instant settlement), processCompletions (timed batch) → post-commit resolve/flush"
+    },
+    {
+      "stage": "resource",
+      "file": "src/App.tsx",
+      "symbol": "upgradeBuilding → post-commit upgrade/flush"
+    },
+    {
+      "stage": "save",
+      "file": "src/App.tsx",
+      "symbol": "loadGame → reset/flush; observed runs end unknown, restored completion is not a new run"
+    }
+  ],
+  "metrics": [
+    {
+      "id": "contract_success",
+      "question": "시작과 정산을 관찰한 계약 성공 비율",
+      "source_events": [
+        "contract_resolved"
+      ],
+      "analysis_unit": "committed event; 선택은 한 제시 옵션/확정 건, 런은 run_id",
+      "filter": "actor_type=human; environment와 build_id를 명시적으로 선택. bot/automation/unknown은 별도 QA 피벗. 인간 대 AI에서 사람의 선택 이벤트만 인간 지표에 포함.",
+      "numerator": "contract_resolved [params.entry_kind=\"observed_dispatch\" AND params.success=true; DISTINCT event_id] 건수",
+      "denominator": "contract_resolved [params.entry_kind=\"observed_dispatch\"; DISTINCT event_id] 건수",
+      "unit": "ratio",
+      "window": "보고서 기간 [from_utc,to_utc), 시작 이벤트 기준 시도 코호트. 비율은 원분자/원분모 합산 후 계산. 기간 말 미종결은 unresolved로 별도 표시.",
+      "empty": "분모 0은 null(자료 없음), 표본 수 0을 함께 표시. 누락 필드는 unknown으로 분리하고 0으로 채우지 않는다.",
+      "limitations": [
+        "미종결 제외·별도 unresolved. 복원 후 정산은 분모에서 제외. 계약 난이도 차이에 따른 인과 해석 불가."
+      ],
+      "calculation": {
+        "kind": "ratio",
+        "numerator": {
+          "event": "contract_resolved",
+          "where": {
+            "params.entry_kind": "observed_dispatch",
+            "params.success": true
+          }
+        },
+        "denominator": {
+          "event": "contract_resolved",
+          "where": {
+            "params.entry_kind": "observed_dispatch"
+          }
+        }
+      }
+    },
+    {
+      "id": "contract_gold",
+      "question": "관찰 계약 정산당 실제 길드 금화 증가",
+      "source_events": [
+        "contract_resolved"
+      ],
+      "analysis_unit": "committed event; 선택은 한 제시 옵션/확정 건, 런은 run_id",
+      "filter": "actor_type=human; environment와 build_id를 명시적으로 선택. bot/automation/unknown은 별도 QA 피벗. 인간 대 AI에서 사람의 선택 이벤트만 인간 지표에 포함.",
+      "numerator": "contract_resolved [params.entry_kind=\"observed_dispatch\"; DISTINCT event_id]의 유효 숫자 params.gold_delta 합계",
+      "denominator": "contract_resolved [params.entry_kind=\"observed_dispatch\"; DISTINCT event_id] 중 params.gold_delta가 유효 숫자인 표본 수",
+      "unit": "gold/contract",
+      "window": "보고서 기간 [from_utc,to_utc), 시작 이벤트 기준 시도 코호트. 비율은 원분자/원분모 합산 후 계산. 기간 말 미종결은 unresolved로 별도 표시.",
+      "empty": "분모 0은 null(자료 없음), 표본 수 0을 함께 표시. 누락 필드는 unknown으로 분리하고 0으로 채우지 않는다.",
+      "limitations": [
+        "급여 반영 후 길드 수입과 실제 후속 계약 보너스 포함. 별도 일일 보상·수정 지출은 제외."
+      ],
+      "calculation": {
+        "kind": "mean",
+        "event": "contract_resolved",
+        "field": "params.gold_delta",
+        "where": {
+          "params.entry_kind": "observed_dispatch"
+        }
+      }
+    },
+    {
+      "id": "contract_deaths",
+      "question": "관찰 계약당 확정 사망 인원",
+      "source_events": [
+        "contract_resolved"
+      ],
+      "analysis_unit": "committed event; 선택은 한 제시 옵션/확정 건, 런은 run_id",
+      "filter": "actor_type=human; environment와 build_id를 명시적으로 선택. bot/automation/unknown은 별도 QA 피벗. 인간 대 AI에서 사람의 선택 이벤트만 인간 지표에 포함.",
+      "numerator": "contract_resolved [params.entry_kind=\"observed_dispatch\"; DISTINCT event_id]의 유효 숫자 params.deaths 합계",
+      "denominator": "contract_resolved [params.entry_kind=\"observed_dispatch\"; DISTINCT event_id] 중 params.deaths가 유효 숫자인 표본 수",
+      "unit": "deaths/contract",
+      "window": "보고서 기간 [from_utc,to_utc), 시작 이벤트 기준 시도 코호트. 비율은 원분자/원분모 합산 후 계산. 기간 말 미종결은 unresolved로 별도 표시.",
+      "empty": "분모 0은 null(자료 없음), 표본 수 0을 함께 표시. 누락 필드는 unknown으로 분리하고 0으로 채우지 않는다.",
+      "limitations": [
+        "사망률이 아닌 계약당 인원 평균. 소속 전체 인원이나 예상 사망 위험을 분모로 사용하지 않음."
+      ],
+      "calculation": {
+        "kind": "mean",
+        "event": "contract_resolved",
+        "field": "params.deaths",
+        "where": {
+          "params.entry_kind": "observed_dispatch"
+        }
+      }
+    },
+    {
+      "id": "building_cost",
+      "question": "성공 건설·강화당 금화 지출",
+      "source_events": [
+        "upgrade_committed"
+      ],
+      "analysis_unit": "committed event; 선택은 한 제시 옵션/확정 건, 런은 run_id",
+      "filter": "actor_type=human; environment와 build_id를 명시적으로 선택. bot/automation/unknown은 별도 QA 피벗. 인간 대 AI에서 사람의 선택 이벤트만 인간 지표에 포함.",
+      "numerator": "upgrade_committed [추가 조건 없음; DISTINCT event_id]의 유효 숫자 params.cost 합계",
+      "denominator": "upgrade_committed [추가 조건 없음; DISTINCT event_id] 중 params.cost가 유효 숫자인 표본 수",
+      "unit": "gold/upgrade",
+      "window": "보고서 기간 [from_utc,to_utc), 시작 이벤트 기준 시도 코호트. 비율은 원분자/원분모 합산 후 계산. 기간 말 미종결은 unresolved로 별도 표시.",
+      "empty": "분모 0은 null(자료 없음), 표본 수 0을 함께 표시. 누락 필드는 unknown으로 분리하고 0으로 채우지 않는다.",
+      "limitations": [
+        "최대 레벨/잔액 부족 거절 제외. 방 강화와 고용·부활은 이 지표 범위 밖."
+      ],
+      "calculation": {
+        "kind": "mean",
+        "event": "upgrade_committed",
+        "field": "params.cost"
+      }
+    }
+  ],
+  "pivots": [
+    {
+      "id": "pivot_contract_success",
+      "question": "시작과 정산을 관찰한 계약 성공 비율",
+      "source_metrics": [
+        "contract_success"
+      ],
+      "rows": [
+        "build_id",
+        "params.quest_id"
+      ],
+      "columns": [
+        "params.control"
+      ],
+      "values": [
+        "contract_success"
+      ],
+      "filters": [
+        "environment",
+        "actor_type",
+        "from_utc",
+        "to_utc"
+      ]
+    },
+    {
+      "id": "pivot_contract_gold",
+      "question": "관찰 계약 정산당 실제 길드 금화 증가",
+      "source_metrics": [
+        "contract_gold"
+      ],
+      "rows": [
+        "build_id",
+        "params.quest_id"
+      ],
+      "columns": [
+        "params.success"
+      ],
+      "values": [
+        "contract_gold"
+      ],
+      "filters": [
+        "environment",
+        "actor_type",
+        "from_utc",
+        "to_utc"
+      ]
+    },
+    {
+      "id": "pivot_contract_deaths",
+      "question": "관찰 계약당 확정 사망 인원",
+      "source_metrics": [
+        "contract_deaths"
+      ],
+      "rows": [
+        "build_id",
+        "params.quest_id"
+      ],
+      "columns": [
+        "params.party_size"
+      ],
+      "values": [
+        "contract_deaths"
+      ],
+      "filters": [
+        "environment",
+        "actor_type",
+        "from_utc",
+        "to_utc"
+      ]
+    },
+    {
+      "id": "pivot_building_cost",
+      "question": "성공 건설·강화당 금화 지출",
+      "source_metrics": [
+        "building_cost"
+      ],
+      "rows": [
+        "build_id",
+        "params.building_id"
+      ],
+      "columns": [
+        "params.level"
+      ],
+      "values": [
+        "building_cost"
+      ],
+      "filters": [
+        "environment",
+        "actor_type",
+        "from_utc",
+        "to_utc"
+      ]
+    }
+  ],
+  "implementation_plan": [
+    "공통 allowlist 수집기를 로컬 복사하여 상태 커밋에 연결: 이번 변경 적용.",
+    "실제 소스 메서드/플레이 경로를 QA/automation으로 실행하고 JSONL 내보내기 및 스키마 검증.",
+    "aggregate.py로 선언된 4개 지표와 행/열 피벗 CSV를 계산하고 0분모·중복·미종결·QA 분리 확인.",
+    "현재 빌드 경로로 검증하며 최종 EXE 반영 여부는 verification/status에 별도 기록."
+  ],
+  "validation_cases": [
+    "실제 파견은 독립 run_id; 동시 계약도 서로 다른 정산/종결에 연결",
+    "즉시 완료와 시간 정산, 두 계약 한 배치에서 금화/사망 수를 계약별 분리",
+    "거절된 배치·강화 및 중복 완료는 성공 사건을 만들지 않음",
+    "복원 완료는 새 실행을 만들지 않고 observed_completion으로 분리; 저장 불러오기는 기존 관찰을 unknown 처리",
+    "이름/저장 dispatchId 제외, QA/automation 분리, 공통 수집기 경계 테스트는 공통 검증 참조"
+  ],
+  "limitations": [
+    "실행 중인 App.tsx의 launchQuest/instantCompleteQuest/processCompletions/upgradeBuilding만 연결한다. 미사용 useGameLoop는 수정하지 않는다.",
+    "로그에는 고정 quest/building ID·인원·수치만 기록. 용병 이름·저장 슬롯·persisted dispatchId·결과 문장은 내보내지 않는다.",
+    "loadGame은 기존 관찰 런을 unknown(reason=save_loaded)으로 닫는다. 복원된 계약 정산은 별도 사건이며 새 파견 또는 완료 런을 만들어내지 않는다. 동일 세션 정산 중복은 최근128개 토큰에서 차단한다.",
+    "최근 로컬 보존 한도 밖 기록은 복원 불가. 영구 사용자 식별자가 없어 DAU/D1/D7 계산 불가. QA/automation은 사람 집계에서 제외한다.",
+    "종결 없는 관찰 구간은 unresolved이며 실패로 채우지 않는다. elapsed_ms에는 pause가 포함되어 활동 시간으로 부르지 않는다."
+  ],
+  "proposed_followups": [
+    {
+      "id": "contract_success",
+      "question": "Which contracts/parties succeed?",
+      "status": "proposed_not_implemented",
+      "sourceEvents": [
+        "contract_dispatched",
+        "contract_resolved"
+      ],
+      "numerator": "distinct dispatch_id with success=true",
+      "denominator": "distinct dispatch_id resolved success/failure",
+      "unit": "percent",
+      "grain": "distinct entity ID named in denominator; no raw joined-event row counts",
+      "eligibleFilter": "actor_type=human; selected environment/build/rules version; deduplicate (game_id,event_id); exclude QA/bot/automation/unknown",
+      "window": "Start cohort [start_utc,end_utc); completed units only unless specifically stated; active time excludes pause/background; cross-session time needs persisted accumulation",
+      "emptySample": "denominator=0 -> null with numerator,denominator,sample_count; never 0%",
+      "segments": [
+        "quest_id",
+        "difficulty_band",
+        "party_size",
+        "party_element"
+      ],
+      "abandonFailureHandling": "observed win/loss/quit/disconnect separate; missing terminal=unresolved, not loss; conflicting terminals quarantined",
+      "interpretationLimit": "association only; eligible opportunity and difficulty differ across groups"
+    },
+    {
+      "id": "guild_net_income",
+      "question": "What does guild retain after costs?",
+      "status": "proposed_not_implemented",
+      "sourceEvents": [
+        "contract_resolved",
+        "resource_committed"
+      ],
+      "numerator": "sum(actual guild gold deltas attributed to resolved dispatch_id)",
+      "denominator": "distinct resolved dispatch_id",
+      "unit": "gold/dispatch",
+      "grain": "distinct entity ID named in denominator; no raw joined-event row counts",
+      "eligibleFilter": "actor_type=human; selected environment/build/rules version; deduplicate (game_id,event_id); exclude QA/bot/automation/unknown",
+      "window": "Start cohort [start_utc,end_utc); completed units only unless specifically stated; active time excludes pause/background; cross-session time needs persisted accumulation",
+      "emptySample": "denominator=0 -> null with numerator,denominator,sample_count; never 0%",
+      "segments": [
+        "quest_id",
+        "party_size",
+        "wage_band"
+      ],
+      "abandonFailureHandling": "observed win/loss/quit/disconnect separate; missing terminal=unresolved, not loss; conflicting terminals quarantined",
+      "interpretationLimit": "association only; eligible opportunity and difficulty differ across groups"
+    },
+    {
+      "id": "mercenary_attrition",
+      "question": "How often do dispatched participants die?",
+      "status": "proposed_not_implemented",
+      "sourceEvents": [
+        "contract_dispatched",
+        "contract_resolved"
+      ],
+      "numerator": "distinct (dispatch_id,participant_slot) with confirmed death",
+      "denominator": "distinct (dispatch_id,participant_slot) in resolved dispatches",
+      "unit": "percent",
+      "grain": "distinct entity ID named in denominator; no raw joined-event row counts",
+      "eligibleFilter": "actor_type=human; selected environment/build/rules version; deduplicate (game_id,event_id); exclude QA/bot/automation/unknown",
+      "window": "Start cohort [start_utc,end_utc); completed units only unless specifically stated; active time excludes pause/background; cross-session time needs persisted accumulation",
+      "emptySample": "denominator=0 -> null with numerator,denominator,sample_count; never 0%",
+      "segments": [
+        "quest_id",
+        "party_size",
+        "condition_band"
+      ],
+      "abandonFailureHandling": "observed win/loss/quit/disconnect separate; missing terminal=unresolved, not loss; conflicting terminals quarantined",
+      "interpretationLimit": "association only; eligible opportunity and difficulty differ across groups"
+    },
+    {
+      "id": "building_investment",
+      "question": "Which available upgrades are bought?",
+      "status": "proposed_not_implemented",
+      "sourceEvents": [
+        "upgrade_offered",
+        "upgrade_committed",
+        "upgrade_closed"
+      ],
+      "numerator": "distinct eligible offer_id with committed upgrade",
+      "denominator": "distinct closed offer_id with upgrade unlocked and affordable",
+      "unit": "percent",
+      "grain": "distinct entity ID named in denominator; no raw joined-event row counts",
+      "eligibleFilter": "actor_type=human; selected environment/build/rules version; deduplicate (game_id,event_id); exclude QA/bot/automation/unknown",
+      "window": "Start cohort [start_utc,end_utc); completed units only unless specifically stated; active time excludes pause/background; cross-session time needs persisted accumulation",
+      "emptySample": "denominator=0 -> null with numerator,denominator,sample_count; never 0%",
+      "segments": [
+        "building_id",
+        "from_level",
+        "guild_level_band"
+      ],
+      "abandonFailureHandling": "observed win/loss/quit/disconnect separate; missing terminal=unresolved, not loss; conflicting terminals quarantined",
+      "interpretationLimit": "association only; eligible opportunity and difficulty differ across groups"
+    }
+  ],
+  "common_contract": "C:/work/project-resume/tools/game-metrics/README.md",
+  "runtime_vendor": {
+    "source": "C:/work/project-resume/tools/game-metrics/runtime/game-metrics.js",
+    "destination": "C:/work/project-resume/games-latest/4_GM/src/telemetry/game-metrics.js",
+    "version": "1.0.1",
+    "sha256": "d71e8aa214e078055b6e5054f19ac99efef26199d2a6dcdd7c121dbe2cf455bc"
+  },
+  "verification": {
+    "qa_log": "C:/Users/bada/Documents/Codex/2026-10-20/new-chat/metrics-4-runtime-qa.jsonl",
+    "pivots": "C:/Users/bada/Documents/Codex/2026-10-20/new-chat/metrics-4-pivots",
+    "tests": "130/130 tests pass. Actual App handler bodies execute accepted/rejected dispatch, instant result, timed two-contract batch with separate92/192 gold deltas, failure2 deaths, upgrade rejection, duplicate completion, restored completion and explicit save-load reset;17 QA events/invalid0.",
+    "limits": "Controlled actual handler code with deterministic outcome/presentation helpers and isolated state. Not natural combat, native visual QA, or human KPI. Restored completion has run_id=null and is excluded from observed-dispatch metrics. One explicit save load ends its observation as unknown.",
+    "final_executable": "D:/CodexOutputs/GuildManager/GuildManager.exe",
+    "build": "Collector1.0.1 SHA d71e8aa214e078055b6e5054f19ac99efef26199d2a6dcdd7c121dbe2cf455bc. Existing npm run build then electron npm run dist passed. Final EXE SHA a45ce2702896df7e734bca7ab3caa681c814d7aa149fd80ddf3444baed359f6a. Full delivered payload/current source comparison passed. Actual final renderer storage/export/current build ID/errors0 verified in metrics-4-web-proof.json. Prior hook QA build IDs retained unchanged: 4-d381c987947e6eff.",
+    "collector_refresh": {
+      "version": "1.0.1",
+      "sha256": "d71e8aa214e078055b6e5054f19ac99efef26199d2a6dcdd7c121dbe2cf455bc",
+      "hook_qa_build_ids": [
+        "4-d381c987947e6eff"
+      ],
+      "final_build_id": "4-db5d493ad090b697",
+      "final_payload_qa_log": "C:/Users/bada/Documents/Codex/2026-10-20/new-chat/metrics-4-browser-qa.jsonl",
+      "shared_regression": "Root reports6 unit tests and4 actual-browser health checks pass; game hooks unchanged; original game suites not repeated for collector-only change."
+    }
+  },
+  "source_identity": {
+    "head": "1fd8ec646abdede1a0622aa995921414d7ad3e91",
+    "branch": "codex/bgm-audio-20261018",
+    "origin": "https://github.com/KeeCOr/4_GuildManager.git",
+    "dirtyCount": 89
+  },
+  "build_identity": {
+    "build_id": "4-db5d493ad090b697",
+    "method": "SHA256 of scoped runtime integration files with build-id placeholder; full delivered payload separately verified",
+    "files": [
+      "src/App.tsx",
+      "src/telemetry/game-metrics.js",
+      "src/telemetry/metrics.ts",
+      "src/telemetry/observe.ts"
+    ]
+  }
+}

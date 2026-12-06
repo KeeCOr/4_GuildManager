@@ -1,0 +1,28 @@
+{
+  "author": "Codex, original procedural composition for GuildManager",
+  "date": "2026-11-18",
+  "rights": "Original generated sine/harmonic PCM; no third-party samples",
+  "assets": [
+    {
+      "file": "guild-dispatch.wav",
+      "duration": 0.32,
+      "peak": 0.2846496351830301,
+      "rms": 0.10005769836096909,
+      "sha256": "15d3fdb7e4152dd464be703306abe30f284d20f06767e8cf139cec1d9fff128a"
+    },
+    {
+      "file": "guild-success.wav",
+      "duration": 0.48,
+      "peak": 0.2895362992278027,
+      "rms": 0.10084803616784588,
+      "sha256": "61d561c1324c75f5006c1e747bae4da55f65c542a933d166b639c467f7af1c89"
+    },
+    {
+      "file": "guild-failure.wav",
+      "duration": 0.32,
+      "peak": 0.28464963518303016,
+      "rms": 0.10003202823934819,
+      "sha256": "d99a90076968359a7ebed0859911a24c96738a1b72dd8b7e7b8e7593fb21aa0b"
+    }
+  ]
+}

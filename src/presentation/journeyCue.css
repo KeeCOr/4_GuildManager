@@ -1,0 +1,19 @@
+.gm-journey-sprite { display: block; height: 170px; width: auto; max-width: none; pointer-events: none; }
+.gm-journey-cue { position: absolute; inset: 0; pointer-events: none; z-index: 40; }
+.gm-journey-walker { position: absolute; height: 170px; width: auto; pointer-events: none; opacity: 0; animation-duration: 1.5s; animation-timing-function: ease-in-out; animation-fill-mode: both; }
+.gm-journey-cue[data-kind='depart'] .gm-journey-walker { animation-name: gm-journey-depart; }
+.gm-journey-cue[data-kind='return'] .gm-journey-walker { animation-name: gm-journey-return; }
+.gm-journey-cue[data-tone='injury'] .gm-journey-walker { filter: saturate(.8); }
+.gm-journey-memorial { position: absolute; font-size: 28px; color: #e2e8f0; opacity: 0; text-shadow: 0 1px 4px #000; white-space: nowrap; pointer-events: none; animation: gm-journey-note 1.5s ease-in-out both; }
+@keyframes gm-journey-depart { 0% { opacity: 0; transform: translateX(0); } 15% { opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; transform: translateX(-760px); } }
+@keyframes gm-journey-return { 0% { opacity: 0; transform: translateX(-760px); } 20% { opacity: 1; } 100% { opacity: 1; transform: translateX(0); } }
+@keyframes gm-journey-note { 0%, 100% { opacity: 0; } 25%, 70% { opacity: .85; } }
+.gm-return-stamp { position: absolute; top: 8px; right: 12px; padding: 1px 8px; border: 2px solid rgba(148, 163, 184, .6); border-radius: 4px; color: rgba(203, 213, 225, .85); font-size: 12px; font-weight: 700; transform: rotate(-6deg); pointer-events: none; }
+.gm-return-stamp[data-success='true'][data-quiet='false'] { border-color: rgba(52, 211, 153, .7); color: rgba(110, 231, 183, .9); }
+.gm-return-fresh { animation: gm-return-stamp-in .45s ease-out both; }
+@keyframes gm-return-stamp-in { 0% { opacity: 0; transform: rotate(-6deg) scale(1.4); } 100% { opacity: 1; transform: rotate(-6deg) scale(1); } }
+.gm-return-facts { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 10px; margin-top: 6px; padding: 0 12px; font-size: 11px; color: #cbd5e1; pointer-events: none; }
+.gm-return-facts [data-fallen='true'] { color: #fca5a5; }
+@media (prefers-reduced-motion: reduce) {
+  .gm-journey-walker, .gm-journey-memorial, .gm-return-fresh { animation: none; }
+}

@@ -123,6 +123,7 @@ export interface Mercenary {
   element: '불' | '얼음' | '자연' | '암흑' | '빛'
   trap_disarm: number
   condition: number
+  lastContractDay?: number
   hp: number
   cost: number
   deathCost: number
@@ -177,6 +178,7 @@ export interface Quest {
 }
 
 export interface ActiveQuest {
+  dispatchId?: string
   questId: string
   assignedMercIds: string[]
   completesAt: number
@@ -228,6 +230,9 @@ export interface ActiveExpedition {
 }
 
 export interface SaveSlotData {
+  contractFollowup?: import('./utils/contractFollowup').ContractFollowupState
+  learningProgress?: import('./utils/learningQuests').LearningProgress
+  pendingBonusOffers?: import('./utils/specialBonus').SpecialBonusOffer[]
   name: string
   day: number
   timestamp: number

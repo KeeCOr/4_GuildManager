@@ -1,6 +1,6 @@
 {
   "project": "4_GM",
-  "updated": "2026-10-18",
+  "updated": "2026-11-04",
   "audio": [
     {
       "role": "background music",
@@ -9,5 +9,145 @@
       "source": "existing local asset",
       "behavior": "one decoded loop after trusted gesture; retry; visibility suspend/resume"
     }
-  ]
+  ],
+  "ui": [
+    {
+      "role": "mercenary avatar frame / stat radar frame",
+      "runtime": "src\\components\\MercAvatar.tsx, src\\utils\\radarGeometry.ts",
+      "asset": "src\\assets\\UI\\chrome\\slot-frame.png",
+      "source": "existing local asset (reused, no generation)"
+    },
+    {
+      "role": "mercenary portraits (40: 4 races x 2 genders x 5 classes)",
+      "runtime": "src\\components\\MercAvatar.tsx via src\\assets\\Character\\sprites.ts",
+      "asset": "src\\assets\\Character\\cropped\\*.webp",
+      "source": "existing local assets"
+    },
+    {
+      "role": "stat radar raster renderer",
+      "runtime": "src\\components\\StatRadar.tsx",
+      "asset": "runtime Canvas -> data:image/png (src\\utils\\radarGeometry.ts paintRadarPng)",
+      "source": "code-drawn raster, no SVG"
+    },
+    {
+      "role": "responsive panel/modal border; content-safe nine-slice frame",
+      "runtime": "src/index.css .gm-modal-frame / .gm-panel-shell",
+      "asset": "src/assets/UI/chrome/modal-frame.png",
+      "source": "existing local asset; reused as border-image, no generation"
+    },
+    {
+      "role": "responsive card/button/toast/resource border; no ornament over text",
+      "runtime": "src/index.css .gm-card-chrome / .gm-slot-frame / .gm-float-card / .gm-resource-pill / .gm-toast-frame / .gm-button-*",
+      "asset": "src/assets/UI/chrome/slot-frame.png",
+      "source": "existing local asset; reused as border-image, no generation"
+    },
+    {
+      "role": "header ornament in its own layout row",
+      "runtime": "src/index.css .gm-panel-header::after",
+      "asset": "src/assets/UI/chrome/panel-header.png",
+      "source": "existing local asset; moved from absolute overlay into normal flow"
+    }
+  ],
+  "bgmIdentity20261104": {
+    "manifest": "docs/audio/BGM_IDENTITY_20261104.json",
+    "date": "2026-11-04",
+    "assets": [
+      {
+        "path": "src/assets/audio/bgm_main_loop.ogg",
+        "bytes": 1022186,
+        "sha256": "c75e54857affa1324aa8436f8662447516249cf8a60a82831a40917cfe59665a",
+        "title": "길드의 긴 식탁"
+      },
+      {
+        "path": "public/audio/bgm_main_loop.ogg",
+        "bytes": 1022186,
+        "sha256": "c75e54857affa1324aa8436f8662447516249cf8a60a82831a40917cfe59665a",
+        "title": "길드의 긴 식탁"
+      }
+    ],
+    "actualPlayback": "existing player; exact file path retained",
+    "executableUpdated": false
+  },
+  "scene_geometry_update": {
+    "date": "2026-11-06",
+    "reference_size": [
+      2752,
+      1536
+    ],
+    "runtime": [
+      "src/utils/sceneGeometry.ts",
+      "src/utils/roomAgents.ts",
+      "src/App.tsx",
+      "src/index.css"
+    ],
+    "foreground_role": "existing scene-front-props.png between back/front actor layers; no new assets",
+    "status": "source_verified_exe_not_rebuilt"
+  },
+  "character_class_motion": {
+    "date": "2026-11-06",
+    "method": "discrete img.src frame switching; supersedes CSS whole-art transforms",
+    "asset_root": "src/assets/Character/animation",
+    "source_atlases": 8,
+    "identities": 40,
+    "frames": 160,
+    "generator": "built-in image_gen, edits of existing cropped sprites",
+    "runtime": [
+      "src/presentation/characterMotion.ts",
+      "src/presentation/characterMotionBootstrap.ts",
+      "src/presentation/characterMotion.css"
+    ],
+    "status": "packaged_final_exe_launched_frame_switching_verified",
+    "final_executable": "D:\\CodexOutputs\\GuildManager\\GuildManager.exe",
+    "final_executable_sha256": "cd067b6f212bc5666c481fa23725b41f1c5ba7eddefbae18b3495a5eed0812eb"
+  },
+  "resourceFeedback20261118": {
+    "assets": [
+      "src/assets/sfx/guild-dispatch.wav",
+      "src/assets/sfx/guild-success.wav",
+      "src/assets/sfx/guild-failure.wav"
+    ],
+    "runtime_hooks": [
+      "src/App.tsx:dispatchQuest",
+      "src/App.tsx:newPage/perQuestPages completion"
+    ],
+    "created_original_count": 3,
+    "audio_runtime": "bounded 160ms same-cue interval, max 3 voices; existing mute/volume or TL default-off explicit toggle",
+    "verification": "automated tests and silent decode; not auditioned",
+    "lifecycle": "blur/pagehide stop; unfocused SFX discarded without replay; existing settings input/click microtask stops muted/zero-volume voices; TL idempotent controls and opted-in music focus resume"
+  },
+  "audio_actual_review_20261128": {
+    "observed_at": "2026-11-28T20:16:10.082617+09:00",
+    "new_audio_files": 0,
+    "voice_cap": 3,
+    "cooldown_ms": 160,
+    "pending_regressions": 4,
+    "full_tests": 134,
+    "actual_outcome": "failure",
+    "actual_fx_generated": 1,
+    "actual_fx_after_expiry": 0,
+    "actual_audio": [
+      {
+        "sha256": "15d3fdb7e4152dd464be703306abe30f284d20f06767e8cf139cec1d9fff128a",
+        "gain": 0.1125,
+        "t": null,
+        "cue": "guild-dispatch.wav"
+      },
+      {
+        "sha256": "d99a90076968359a7ebed0859911a24c96738a1b72dd8b7e7b8e7593fb21aa0b",
+        "gain": 0.1125,
+        "t": null,
+        "cue": "guild-failure.wav"
+      }
+    ],
+    "evidence": "C:\\Users\\bada\\Documents\\Codex\\2026-11-04\\new-chat-5\\outputs\\gm04-actual-play-20261128.json",
+    "release": {
+      "projectId": "GuildManager",
+      "version": "1.4.4",
+      "preview": false,
+      "sha256": "ff1d5854ed7b207d60cd8aafb627c757d8d75f757f77180aa467c05e26b4fdf5",
+      "artifact": "D:\\CodexOutputs\\GuildManager\\GuildManager.exe",
+      "deliveredAt": "2026-11-28T11:02:32.601Z"
+    },
+    "subjective_listening": "unverified"
+  }
 }

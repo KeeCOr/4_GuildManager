@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import type { ActiveExpedition, Mercenary } from '../types'
 import { effPower } from '../utils/power'
+import { ResourceAmount } from './ResourceAmount'
+import { StatAmount } from './StatAmount'
 
 const GRADE_STARS: Record<string, string> = { S: '★★★★★', A: '★★★★', B: '★★★', C: '★★', D: '★' }
 const GRADE_COLOR: Record<string, string> = {
@@ -42,7 +44,7 @@ export function ExpeditionPanel({ expedition, mercs, onClose, onClaim }: Props) 
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center"
+      className="gm-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center"
       style={{ background: 'rgba(0,0,0,0.75)' }}
       onClick={e => e.target === e.currentTarget && onClose()}
     >
@@ -85,11 +87,11 @@ export function ExpeditionPanel({ expedition, mercs, onClose, onClaim }: Props) 
                     <span className="text-sm text-white">{m.name}</span>
                     <span className="text-xs" style={{ color: 'rgba(130,130,150,0.6)' }}>{m.class}</span>
                   </div>
-                  <span className="text-xs font-bold text-cyan-300">전력 {effPower(m)}</span>
+                  <StatAmount kind="power" amount={effPower(m)} className="text-xs font-bold text-cyan-300" />
                 </div>
               ))}
             </div>
-            <p className="text-right text-xs mt-1.5 font-bold text-cyan-300">총 전력: {partyPower}</p>
+            <p className="text-right text-xs mt-1.5 font-bold text-cyan-300"><StatAmount kind="power" amount={partyPower} /></p>
             <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
               <div className="rounded-lg px-3 py-2" style={{ background: 'rgba(34, 197, 94, 0.08)', border: '1px solid rgba(34, 197, 94, 0.2)' }}>
                 <p style={{ color: 'rgba(170, 220, 190, 0.72)' }}>길드원 변화</p>
@@ -132,9 +134,9 @@ export function ExpeditionPanel({ expedition, mercs, onClose, onClaim }: Props) 
               style={{ background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.25)' }}>
               <p className="text-center font-bold text-amber-300 mb-3">🏆 {result.rank}위 / {result.total}팀</p>
               <div className="grid grid-cols-4 gap-2 text-center text-sm">
-                <div><p className="text-amber-300 font-bold">{result.goldReward}G</p><p className="text-xs" style={{ color: 'rgba(150,130,90,0.7)' }}>금화</p></div>
+                <div><p className="text-amber-300 font-bold"><ResourceAmount kind="gold" amount={result.goldReward} /></p></div>
                 <div><p className="text-yellow-300 font-bold">+{result.fameReward}</p><p className="text-xs" style={{ color: 'rgba(150,130,90,0.7)' }}>명성</p></div>
-                <div><p className="text-cyan-300 font-bold">💎 {result.crystalReward ?? 0}</p><p className="text-xs" style={{ color: 'rgba(150,130,90,0.7)' }}>수정</p></div>
+                <div><p className="text-cyan-300 font-bold"><ResourceAmount kind="crystal" amount={result.crystalReward ?? 0} /></p></div>
                 <div><p className="text-green-300 font-bold">+{result.xpReward} XP</p><p className="text-xs" style={{ color: 'rgba(150,130,90,0.7)' }}>경험치</p></div>
               </div>
               {result.equipReward && (
@@ -170,7 +172,7 @@ export function ExpeditionLaunchModal({ mercs, onLaunch, onClose }: LaunchProps)
   const partyPower = selected.map(id => mercs.find(m => m.id === id)!).filter(Boolean).reduce((s, m) => s + effPower(m), 0)
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.75)' }}
+    <div className="gm-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.75)' }}
       onClick={e => e.target === e.currentTarget && onClose()}>
       <div className="gm-modal-frame rounded-2xl w-[440px] overflow-hidden"
         style={{ background: '#0c0b1a', border: '1px solid rgba(139,92,246,0.3)', boxShadow: '0 0 30px rgba(139,92,246,0.12)' }}>
@@ -200,7 +202,7 @@ export function ExpeditionLaunchModal({ mercs, onLaunch, onClose }: LaunchProps)
                     <span className="text-sm text-white">{m.name}</span>
                     <span className="text-xs" style={{ color: 'rgba(130,130,150,0.6)' }}>Lv{m.level} {m.class}</span>
                   </div>
-                  <span className="text-xs font-bold text-cyan-300">전력 {effPower(m)}</span>
+                  <StatAmount kind="power" amount={effPower(m)} className="text-xs font-bold text-cyan-300" />
                 </div>
               )
             })}
@@ -209,7 +211,7 @@ export function ExpeditionLaunchModal({ mercs, onLaunch, onClose }: LaunchProps)
           {selected.length > 0 && (
             <div className="flex justify-between items-center mb-3 px-1">
               <span className="text-xs" style={{ color: 'rgba(150,140,160,0.6)' }}>선택: {selected.length}명</span>
-              <span className="text-xs font-bold text-cyan-300">총 전력: {partyPower}</span>
+              <StatAmount kind="power" amount={partyPower} className="text-xs font-bold text-cyan-300" />
             </div>
           )}
           <button

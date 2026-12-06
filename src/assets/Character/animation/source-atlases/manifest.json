@@ -1,0 +1,66 @@
+[
+  {
+    "race": "인간",
+    "gender": "남",
+    "file": "인간_남.png",
+    "generator": "built-in image_gen",
+    "reference": "../../cropped/인간_남_<class>.webp",
+    "source_file": "exec-d781d740-7687-4ecb-b5aa-7bcf668c220d.png"
+  },
+  {
+    "race": "인간",
+    "gender": "여",
+    "file": "인간_여.png",
+    "generator": "built-in image_gen",
+    "reference": "../../cropped/인간_여_<class>.webp",
+    "source_file": "exec-81633fe9-75ab-4a5e-8874-432ca0fe7830.png"
+  },
+  {
+    "race": "엘프",
+    "gender": "남",
+    "file": "엘프_남.png",
+    "generator": "built-in image_gen",
+    "reference": "../../cropped/엘프_남_<class>.webp",
+    "source_file": "exec-5ce4d4f3-5835-4b4c-a9e0-067dddb91df7.png"
+  },
+  {
+    "race": "엘프",
+    "gender": "여",
+    "file": "엘프_여.png",
+    "generator": "built-in image_gen",
+    "reference": "../../cropped/엘프_여_<class>.webp",
+    "source_file": "exec-425578bd-cdbf-4ed5-94af-45788ef99ce1.png"
+  },
+  {
+    "race": "드워프",
+    "gender": "남",
+    "file": "드워프_남.png",
+    "generator": "built-in image_gen",
+    "reference": "../../cropped/드워프_남_<class>.webp",
+    "source_file": "exec-640aaeb4-6d32-4e1c-961b-c6f7b109741d.png"
+  },
+  {
+    "race": "드워프",
+    "gender": "여",
+    "file": "드워프_여.png",
+    "generator": "built-in image_gen",
+    "reference": "../../cropped/드워프_여_<class>.webp",
+    "source_file": "exec-8d009760-fe99-45ef-867d-51cac6a67315.png"
+  },
+  {
+    "race": "수인",
+    "gender": "남",
+    "file": "수인_남.png",
+    "generator": "built-in image_gen",
+    "reference": "../../cropped/수인_남_<class>.webp",
+    "source_file": "exec-0857d36a-ef90-42df-b8ee-ede75c06dc51.png"
+  },
+  {
+    "race": "수인",
+    "gender": "여",
+    "file": "수인_여.png",
+    "generator": "built-in image_gen",
+    "reference": "../../cropped/수인_여_<class>.webp",
+    "source_file": "exec-60ee6090-273f-4e4d-8b17-925c8634413d.png"
+  }
+]

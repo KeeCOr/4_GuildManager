@@ -1,0 +1,7 @@
+/* Confined to the result seal; no panel movement, input interception or flash. */
+.gm-outcome-effect { position: absolute; inset: 0; pointer-events: none; overflow: hidden; border-radius: inherit; }
+.gm-outcome-ring, .gm-outcome-spark { position: absolute; top: 49px; left: 50%; pointer-events: none; }
+.gm-outcome-ring { width: 56px; height: 56px; border: 2px solid #d8b65c; border-radius: 50%; }
+.gm-outcome-ring[data-outcome="failure"] { border-color: #b87664; }
+.gm-outcome-spark { width: 4px; height: 7px; background: #e6cf8d; border-radius: 2px; }
+@media (prefers-reduced-motion: reduce) { .gm-outcome-effect { display: none; } }

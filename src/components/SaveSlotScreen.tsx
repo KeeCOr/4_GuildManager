@@ -1,4 +1,5 @@
 import type { SaveSlotData } from '../types'
+import { ResourceAmount } from './ResourceAmount'
 
 interface SaveSlotScreenProps {
   slots: (SaveSlotData | null)[]
@@ -37,7 +38,7 @@ export function SaveSlotScreen({ slots, onSelectSlot, onClearSlot }: SaveSlotScr
                         <div className="flex gap-3 mt-1 text-sm flex-wrap" style={{ color: 'rgba(160,140,100,0.8)' }}>
                           <span>👥 {slot.mercs.length}명</span>
                           <span>⭐ {slot.campaignState.fame}</span>
-                          <span>💰 {slot.campaignState.gold}G</span>
+                          <ResourceAmount kind="gold" amount={slot.campaignState.gold} />
                           <span>⚔️ {slot.activeQuests.length}건 파견중</span>
                         </div>
                         <p className="text-sm mt-1" style={{ color: 'rgba(100,90,70,0.6)' }}>

@@ -1,6 +1,6 @@
-import { readFileSync, writeFileSync, existsSync, readdirSync, rmSync, copyFileSync } from 'fs'
+import { readFileSync, writeFileSync, existsSync, readdirSync, rmSync } from 'fs'
 import { join, resolve } from 'path'
-import { execSync, spawnSync } from 'child_process'
+import { execSync } from 'child_process'
 
 const root = resolve(import.meta.dirname, '..')
 const pkgPath = join(root, 'package.json')
@@ -11,17 +11,24 @@ pkg.version = `${major}.${minor}.${patch + 1}`
 writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf-8')
 console.log(`버전 업: v${[major, minor, patch].join('.')} → v${pkg.version}`)
 
+// Keep the browser title and lockfile metadata aligned before building the release.
+const indexPath = join(root, 'index.html')
+writeFileSync(indexPath, readFileSync(indexPath, 'utf8').replace(/Manager v\d+\.\d+\.\d+/, `Manager v${pkg.version}`), 'utf8')
+for (const lockPath of [join(root, 'package-lock.json'), join(root, 'electron', 'package-lock.json')]) {
+  if (!existsSync(lockPath)) continue
+  const lock = JSON.parse(readFileSync(lockPath, 'utf8'))
+  lock.version = pkg.version
+  if (lock.packages?.['']) lock.packages[''].version = pkg.version
+  writeFileSync(lockPath, JSON.stringify(lock, null, 2) + '\n')
+}
+
+
 // 구 HTML 릴리스 파일 전부 삭제
 const releaseDir = join(root, 'release')
 if (existsSync(releaseDir)) {
   for (const f of readdirSync(releaseDir)) {
     if (f.endsWith('.html')) rmSync(join(releaseDir, f))
   }
-}
-
-// 루트에 있는 구 EXE 삭제 (실행 중인 파일은 건너뜀)
-for (const f of readdirSync(root)) {
-  if (f.endsWith('.exe')) try { rmSync(join(root, f)) } catch { /* locked, skip */ }
 }
 
 execSync('npm run build', { cwd: root, stdio: 'inherit' })
@@ -34,15 +41,6 @@ const electronModules = join(electronDir, 'node_modules')
 if (existsSync(electronModules)) {
   console.log('\nElectron 빌드 시작...')
 
-  // electron/release 구 파일 정리 (win-unpacked 폴더, 구 exe, yml)
-  const eReleaseDir = join(electronDir, 'release')
-  if (existsSync(eReleaseDir)) {
-    for (const f of readdirSync(eReleaseDir)) {
-      const fp = join(eReleaseDir, f)
-      try { rmSync(fp, { recursive: true, force: true }) } catch { /* locked file, skip */ }
-    }
-  }
-
   // electron/package.json 버전 동기화
   const ePkgPath = join(electronDir, 'package.json')
   const ePkg = JSON.parse(readFileSync(ePkgPath, 'utf-8'))
@@ -54,32 +52,9 @@ if (existsSync(electronModules)) {
   const distDst = join(electronDir, 'dist')
   execSync(`xcopy /E /I /Y "${distSrc}" "${distDst}"`, { stdio: 'pipe', shell: true })
 
-  let ebDone = false
-  try {
-    const ebResult = spawnSync(
-      process.execPath,
-      ['./node_modules/electron-builder/cli.js', '--win', '--x64'],
-      { cwd: electronDir, stdio: 'pipe', encoding: 'utf8' }
-    )
-    if (ebResult.stdout) process.stdout.write(ebResult.stdout)
-    if (ebResult.stderr) process.stderr.write(ebResult.stderr)
-    ebDone = true
-  } catch (e) {
-    console.error('spawnSync error:', e)
-  }
-
-  const exeName = `GuildManager_v${pkg.version}_portable.exe`
-  const exeSrc = join(eReleaseDir, exeName)
-  const exeDst = join(root, exeName)
-
-  if (existsSync(exeSrc)) {
-    copyFileSync(exeSrc, exeDst)
-    console.log(`\n✅ 실행 파일: ${exeDst}`)
-  } else if (ebDone) {
-    console.log('Electron 빌드 완료 (exe 경로 확인 필요)')
-  } else {
-    console.log('Electron 빌드 실패')
-  }
+  // Packaging entry point owns verification, replacement and staging cleanup.
+  execSync('npm run dist', { cwd: electronDir, stdio: 'inherit' })
+  console.log('Final executable: D:/CodexOutputs/GuildManager/GuildManager.exe')
 } else {
   console.log('\n💡 .exe 빌드하려면 electron/ 폴더에서 npm install 실행 후 재빌드하세요.')
 }

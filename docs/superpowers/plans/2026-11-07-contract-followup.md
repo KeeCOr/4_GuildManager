@@ -1,0 +1,16 @@
+# Limited contract consequences — implementation plan
+
+User approved proposal3, preserving existing game and requesting actual screen/save/load/final EXE checks. Scope: first resolved q2 (야간 경비) only, existing dark chain; no world simulation. Claude availability check hit session cap; approved Codex fallback applies. Preserve current dirty1+2/layout/frame/combat/save changes. No external deployment/push.
+
+Checkpoint: one bounded benefit per campaign, visible before dispatch, no reward farming/stacking or fabricated old outcomes, matching instant/timer settlement, existing economy/formulas unchanged except explicitly labelled additional guild gold.
+
+- [x] Save current touched-file checkpoint; test pure lifecycle before implementation.
+- [x] State: first q2 success => next3 ordinary dispatches allow q13 success+30G OR q2 success+10G, one selection. First q2 failure => q2 retry success+20G. Matching dispatch auto commits receipt once and consumes opportunity at launch; failing committed contract pays0. Unrelated ordinary launches decrement remaining3→2→1→expired. Wall-clock/daily tick/pool refresh don't alter expiration. No new taxes, combat modifiers or currencies. Source repeats don't reissue. No retroactive grant for legacy completedq2.
+- [x] Store optional campaign state plus per-dispatch unique token. Validated restore keeps pending opportunity/committed receipt/settled marker; source replay or duplicate completion cannot pay twice. Restore uses explicit completed history only, never infers previous success from text.
+- [x] Integrate both instant and natural completion. Ensure natural prerequisites, like instant ones, unlock only on success; regression covers this required branch consistency. Shared completed-dispatch guard/ref prevents double handler settlement and resets upon explicit slot load.
+- [x] Compact collapsible contract notice explains source, exact alternatives, success condition, automatic commitment and expiration/stacking. Existing contract cards show potential extra reward separately from base and include it in prospective net. Existing first-result comparison preserved.
+- [x] Run scoped regression/full tests/build, inspect code diff. Actual source UI source-result→next options, matching/unrelated dispatch, failure/expiration, pending/committed/settled save fixtures, legacy load, long text/narrow view. Labels must not guarantee success.
+- [x] Package current source to existing D:/CodexOutputs/GuildManager/GuildManager.exe, one portable. Actual EXE two native sizes and save/mutate/load+complete process restart with isolated userData. Verify hashes/payload. Close owned processes.
+- [x] Synchronize GDD/spec/changelog MD+HTML, next instruction, metadata/context with actual limits. Reference approved Battle Brothers developer blog95 structural contract consequences; reuse Darkest Dungeon recovery framing and current medieval guild style; no copied art/direct-reference gameplay claim.
+
+Completed 2026-11-07:113 tests/build/diff check, web controlled branch checks and actual final EXE pending/committed/settled save+complete restart checks passed. Final EXE95144ec4f58425188cf947a63818dfb3fca66e75195c4cbd8b4eab7d24399537; see next_improvement_instruction.md latest followup section for exact direct/fixture verification limits. Codex fallback after current Claude session limit.

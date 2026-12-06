@@ -79,7 +79,8 @@ export function useSaveLoad() {
     questPool: data.questPool ?? drawQuestPool(
       data.buildings.hall,
       data.activeQuests.map(aq => aq.questId),
-      data.campaignState.fame
+      data.campaignState.fame,
+      data.completedQuestIds ?? []
     ),
     roomLevels: data.roomLevels ?? { 길드마스터룸: 1, 훈련소: 1, 식당: 1 },
   })

@@ -1,6 +1,7 @@
 import type { ActiveDungeon, Mercenary, Quest } from '../types'
 import { dungeonFloorDifficulty, dungeonFloorDeathRisk, dungeonFloorGold, dungeonFloorXp } from '../data/dungeons'
 import dungeonEntrance from '../assets/Generated/dungeon-entrance.png'
+import { ResourceAmount } from './ResourceAmount'
 
 const ELEMENT_ICON: Record<string, string> = {
   fire: 'FIRE',
@@ -36,13 +37,13 @@ export function DungeonPanel({ dungeon, floorQuest, availableMercs: _availableMe
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center"
+      className="gm-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center"
       style={{ background: 'rgba(0,0,0,0.75)' }}
       onClick={onClose}
     >
       <div
         className="gm-modal-frame rounded-2xl"
-        style={{ background: '#1e2030', border: '1px solid rgba(255,255,255,0.1)', maxWidth: 440, width: '95vw', padding: 20 }}
+        style={{ background: '#1e2030', border: '1px solid rgba(255,255,255,0.1)', maxWidth: 440, width: 'calc(var(--gm-width, 100vw) * 0.95)', padding: 20 }}
         onClick={e => e.stopPropagation()}
       >
         <div
@@ -90,7 +91,7 @@ export function DungeonPanel({ dungeon, floorQuest, availableMercs: _availableMe
               <div className="text-xs text-slate-400 flex gap-4 flex-wrap">
                 <span>Difficulty: {floorDiff}</span>
                 <span>Death Risk: {(floorRisk * 100).toFixed(1)}%</span>
-                <span>Reward: {floorGold}G / {floorXp}XP</span>
+                <span className="inline-flex items-center gap-1">Reward: <ResourceAmount kind="gold" amount={floorGold} iconSize={14} /> / {floorXp}XP</span>
                 {hasEquip && <span className="text-amber-300">Equipment drop available</span>}
               </div>
             </div>

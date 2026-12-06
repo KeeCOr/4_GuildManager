@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react'
 import type { MerchantState, Equipment } from '../types'
+import { ResourceAmount } from './ResourceAmount'
+import { StatAmount } from './StatAmount'
 
 const GRADE_COLOR: Record<string, string> = {
   S: '#e879f9', A: '#fbbf24', B: '#34d399', C: '#38bdf8', D: '#94a3b8',
@@ -33,13 +35,13 @@ export function MerchantPanel({ merchant, gold, guildInventory, onBuy, onClose }
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center"
+      className="gm-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center"
       style={{ background: 'rgba(0,0,0,0.75)' }}
       onClick={onClose}
     >
       <div
         className="gm-modal-frame rounded-2xl overflow-y-auto"
-        style={{ background: '#1e2030', border: '1px solid rgba(255,255,255,0.1)', maxWidth: 440, width: '95vw', maxHeight: '80vh', padding: 20 }}
+        style={{ background: '#1e2030', border: '1px solid rgba(255,255,255,0.1)', maxWidth: 440, width: 'calc(var(--gm-width, 100vw) * 0.95)', maxHeight: 'calc(var(--gm-height, 100dvh) * 0.8)', padding: 20 }}
         onClick={e => e.stopPropagation()}
       >
         <div className="gm-panel-header flex justify-between items-center mb-5">
@@ -76,11 +78,11 @@ export function MerchantPanel({ merchant, gold, guildInventory, onBuy, onClose }
                         <span className="text-xs font-bold px-1 rounded" style={{ color: GRADE_COLOR[item.grade], border: `1px solid ${GRADE_COLOR[item.grade]}` }}>{item.grade}</span>
                       </div>
                       <div className="text-xs text-slate-400 flex gap-3 flex-wrap">
-                        {item.powerBonus > 0 && <span>전력 +{item.powerBonus}</span>}
-                        {item.atkBonus > 0 && <span>공격 +{item.atkBonus}</span>}
-                        {item.trapBonus > 0 && <span>함정 +{item.trapBonus}</span>}
-                        {item.survBonus > 0 && <span>생존 +{item.survBonus}</span>}
-                        {item.moraleBonus > 0 && <span>사기 +{item.moraleBonus}</span>}
+                        {item.powerBonus > 0 && <StatAmount kind="power" amount={item.powerBonus} prefix="+" />}
+                        {item.atkBonus > 0 && <StatAmount kind="attack" amount={item.atkBonus} prefix="+" />}
+                        {item.trapBonus > 0 && <StatAmount kind="trap" amount={item.trapBonus} prefix="+" />}
+                        {item.survBonus > 0 && <StatAmount kind="survival" amount={item.survBonus} prefix="+" />}
+                        {item.moraleBonus > 0 && <StatAmount kind="morale" amount={item.moraleBonus} prefix="+" />}
                       </div>
                       {item.passive && (
                         <div className="text-xs text-purple-400 mt-0.5">패시브: {item.passive.condition}</div>
@@ -90,7 +92,7 @@ export function MerchantPanel({ merchant, gold, guildInventory, onBuy, onClose }
                       )}
                     </div>
                     <div className="flex flex-col items-end gap-1">
-                      <span className="text-amber-300 font-bold">{cost}G</span>
+                      <ResourceAmount kind="gold" amount={cost} className="text-amber-300 font-bold" />
                       <button
                         onClick={() => onBuy(item)}
                         disabled={!canAfford}
