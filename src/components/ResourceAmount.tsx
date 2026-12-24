@@ -1,7 +1,8 @@
 import goldIcon from '../assets/UI/gold.png'
 import crystalIcon from '../assets/UI/crystal.png'
+import oreIcon from '../assets/UI/stone.png'
 
-export type ResourceKind = 'gold' | 'crystal'
+export type ResourceKind = 'gold' | 'crystal' | 'ore'
 
 interface ResourceAmountProps {
   kind: ResourceKind
@@ -14,6 +15,7 @@ interface ResourceAmountProps {
 const RESOURCE = {
   gold: { label: '금화', icon: goldIcon },
   crystal: { label: '수정', icon: crystalIcon },
+  ore: { label: '마력 광석', icon: oreIcon },
 } as const
 
 export function ResourceAmount({ kind, amount, prefix = '', className = '', iconSize = 18 }: ResourceAmountProps) {

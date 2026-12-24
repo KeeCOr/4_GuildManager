@@ -233,6 +233,7 @@ export interface SaveSlotData {
   contractFollowup?: import('./utils/contractFollowup').ContractFollowupState
   learningProgress?: import('./utils/learningQuests').LearningProgress
   pendingBonusOffers?: import('./utils/specialBonus').SpecialBonusOffer[]
+  town?: import('./utils/townBattle').TownState  // optional: old saves → empty plot, no town contract
   name: string
   day: number
   timestamp: number

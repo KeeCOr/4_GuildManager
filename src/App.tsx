@@ -50,6 +50,9 @@ import { GuildJourneyCue, ReturnReportStamp } from './presentation/GuildJourneyC
 import { getReturnPresentation, rememberReturn, getReturnSnapshot, departureParticipants } from './presentation/journeyPresentation'
 import type { JourneyCue, ReturnPresentation } from './presentation/journeyPresentation'
 import { advanceLearningProgress, createLearningProgress, restoreLearningProgress, getLearningQuest, learningCompletedCount, snapshotLearningParty } from './utils/learningQuests'
+import { applyMercSettlement, buyForge, cancelConstruction, craftSupply, createTownState, isTownDispatchDue, launchTownContract, normalizeTownState, refreshTown, selectSupply, settleTownDispatch, startSiteWork, startSmithyBuild, townPartyIds, tradeOre, TOWN_CONTRACT_NAME, type TownActionResult, type TownState, type TownWallet } from './utils/townBattle'
+import { TownPanel } from './components/TownPanel'
+import { BattleViewer } from './components/BattleViewer'
 
 // ── Display helpers ────────────────────────────────────────────────────────
 
@@ -785,14 +788,26 @@ function App({ initialSaveSlots }: { initialSaveSlots: (SaveSlotData | null)[] }
   const [deathsToday, setDeathsToday] = useState(0)
   const [goalsClaimed, setGoalsClaimed] = useState<Set<string>>(new Set())
   const lastGuildRankRef = useRef(computeGuildLevel(state.fame))
+  // Town smithy + automatic-combat contract (src/utils/townBattle.ts). Separate from legacy activeQuests.
+  const [townState, setTownState] = useState<TownState>(createTownState)
+  const townRef = useRef(townState)
+  townRef.current = townState
+  const settledTownIds = useRef(new Set<string>())
+  // Town transactions read/advance this synchronously so rapid repeat clicks never spend the same gold/ore twice.
+  const townWalletRef = useRef<TownWallet>({ gold: state.gold, ore: questMaterials.ore ?? 0 })
+  townWalletRef.current = { gold: state.gold, ore: questMaterials.ore ?? 0 }
+  const [showTown, setShowTown] = useState(false)
+  const [townViewer, setTownViewer] = useState<'live' | 'replay' | null>(null)
+  const [townNow, setTownNow] = useState(() => Date.now())
 
   // ── Derived ──────────────────────────────────────
   const deployedMercIds = useMemo(
     () => new Set([
       ...activeQuests.flatMap(aq => aq.assignedMercIds),
       ...(activeExpedition && !activeExpedition.result ? activeExpedition.assignedMercIds : []),
+      ...townPartyIds(townState),
     ]),
-    [activeQuests, activeExpedition]
+    [activeQuests, activeExpedition, townState]
   )
   const pendingMercIds = useMemo(
     () => new Set(Object.values(pendingAssign).flat()),
@@ -1665,6 +1680,7 @@ function App({ initialSaveSlots }: { initialSaveSlots: (SaveSlotData | null)[] }
       questPool, roomLevels, completedQuestIds,
       guildInventory, questMaterials, questItems, merchantState, activeDungeon,
       activeExpedition, expeditionNextAt, pendingBonusOffers, learningProgress, contractFollowup,
+      town: townState,
     }
     try {
       const next = [...saveSlots]
@@ -1690,12 +1706,20 @@ function App({ initialSaveSlots }: { initialSaveSlots: (SaveSlotData | null)[] }
     const data = saveSlots[slotIdx]
     if (!data) return
     setSaveError(null)
+    const loadedTown = normalizeTownState(data.town, Date.now())
+    // A rejected (corrupt) town dispatch must not leave its party stuck as 파견중 when no other dispatch owns them.
+    const otherOwners = new Set([...data.activeQuests.flatMap(aq => aq.assignedMercIds ?? []), ...(data.activeExpedition && !data.activeExpedition.result ? data.activeExpedition.assignedMercIds : [])])
     setMercs(data.mercs.map(m => {
       const migrated = (m.room === '대장간' as string || m.room === '숙소' as string) ? { ...m, room: '식당' as const } : m
       const legacy = migrated as any
       const migratedEquip = legacy.equipment ?? { weapon: null, head: null, body: null, accessory: null }
-      return { ...migrated, loyalty: legacy.loyalty ?? 50, equipment: migratedEquip }
+      const released = migrated.status === '파견중' && loadedTown.droppedMercIds.includes(m.id) && !otherOwners.has(m.id)
+      return { ...migrated, loyalty: legacy.loyalty ?? 50, equipment: migratedEquip, ...(released ? { status: '대기중' as const } : {}) }
     }))
+    townRef.current = loadedTown.town
+    setTownState(loadedTown.town)
+    settledTownIds.current.clear()
+    setTownViewer(null)
     setActiveQuests(data.activeQuests.map((aq: any) => {
       if (typeof aq.completesAt === 'number') return aq as ActiveQuest
       const turns = Math.max(1, aq.turnsLeft ?? 1)
@@ -2222,6 +2246,80 @@ function App({ initialSaveSlots }: { initialSaveSlots: (SaveSlotData | null)[] }
     return () => clearInterval(timer)
   }, [processCompletions])
 
+  // ── 마을: 대장간 + 자동 전투 순찰 계약 ──────────────────────────────────
+  // Single settlement path for both natural expiry and the crystal action. Reads refs, so no stale closures.
+  const settleTown = useCallback((instant: boolean) => {
+    const town = townRef.current
+    const d = town.dispatch
+    if (!d || settledTownIds.current.has(d.dispatchId)) return
+    const before = completionDataRef.current.mercs
+    const s = settleTownDispatch(town, before, Date.now(), instant)
+    if (!s) return
+    settledTownIds.current.add(d.dispatchId)
+    townRef.current = s.town
+    setTownState(s.town)
+    setMercs(prev => applyMercSettlement(prev, s.mercUpdates))
+    setState(prev => ({ ...prev, gold: Math.max(0, prev.gold + s.goldDelta), fame: Math.max(0, prev.fame + s.fameDelta), crystals: instant ? Math.max(0, (prev.crystals ?? 0) - 1) : prev.crystals }))
+    if (s.oreDelta > 0) setQuestMaterials(prev => ({ ...prev, ore: (prev.ore ?? 0) + s.oreDelta }))
+    setQuestLog(prev => [...prev, ...s.receipt.lines].slice(-20))
+    const win = s.receipt.outcome === 'win'
+    const page = { questName: TOWN_CONTRACT_NAME, success: win, lines: s.receipt.lines }
+    const ids = s.mercUpdates.map(u => u.id)
+    const ret = getReturnPresentation(before, applyMercSettlement(before, s.mercUpdates), ids, win)
+    if (ret) { rememberReturn(page, ret); showReturn(ret) }
+    guildAudio.play(win ? 'success' : 'failure')
+    setBattleResults(prev => [...prev, page])
+    showToast(win ? `${TOWN_CONTRACT_NAME} 성공 — 마을에서 귀환 보고 확인` : `${TOWN_CONTRACT_NAME} 실패 — 순찰대 귀환`)
+  }, [])
+
+  useEffect(() => {
+    const tick = () => {
+      const now = Date.now()
+      const town = townRef.current
+      const refreshed = refreshTown(town, now)
+      if (refreshed !== town) { townRef.current = refreshed; setTownState(refreshed) }
+      if (isTownDispatchDue(townRef.current, now)) settleTown(false)
+      if (town.dispatch || town.smithy.status === 'building' || town.job) setTownNow(now)
+    }
+    tick()
+    const timer = setInterval(tick, 1000)
+    return () => clearInterval(timer)
+  }, [settleTown])
+
+  // Single guarded transaction bridge for every town action: reads the latest town + wallet refs, rejects anything that
+  // would go negative, then advances both refs synchronously before React state so a double click cannot pay/refund twice.
+  const runTownAction = (act: (town: TownState, wallet: TownWallet, now: number) => TownActionResult) => {
+    const wallet = townWalletRef.current
+    const r = act(townRef.current, wallet, Date.now())
+    if (!r.ok) { showToast(r.message, 'error'); return }
+    if (wallet.gold + r.goldDelta < 0 || wallet.ore + r.oreDelta < 0) { showToast('자원이 부족합니다.', 'error'); return }
+    townRef.current = r.town
+    townWalletRef.current = { gold: wallet.gold + r.goldDelta, ore: wallet.ore + r.oreDelta }
+    setTownState(r.town)
+    if (r.goldDelta) setState(prev => ({ ...prev, gold: Math.max(0, prev.gold + r.goldDelta) }))
+    if (r.oreDelta) setQuestMaterials(prev => ({ ...prev, ore: Math.max(0, (prev.ore ?? 0) + r.oreDelta) }))
+    if (r.goldDelta || r.oreDelta) log(`🏘 ${r.message}`)
+    setTownNow(Date.now())
+  }
+  const launchTownPatrol = (ids: string[]) => {
+    const now = Date.now()
+    const r = launchTownContract(townRef.current, mercs, ids, deployedMercIds, now, Math.floor(Math.random() * 0x100000000), crypto.randomUUID())
+    if (!r.ok) { showToast(r.message, 'error'); return }
+    townRef.current = r.town
+    setTownState(r.town)
+    setMercs(prev => prev.map(m => ids.includes(m.id) ? { ...m, status: '파견중' as const } : m))
+    setPendingAssign(prev => Object.fromEntries(Object.entries(prev).map(([qid, slots]) => [qid, slots.map(s => ids.includes(s) ? null : s) as string[]])))
+    guildAudio.play('dispatch')
+    startJourney({ kind: 'depart', tone: 'safe', participants: departureParticipants(mercs.filter(m => ids.includes(m.id))) })
+    setNextMoraleDropAt(now + MORALE_DROP_INTERVAL_MS)
+    log(`🏘 [${TOWN_CONTRACT_NAME}] 출정 — 5분 후 귀환`)
+    setTownNow(now)
+  }
+  const instantTownPatrol = () => {
+    if ((state.crystals ?? 0) < 1) { showToast('💎 수정 부족 — 즉시 완료 불가', 'error'); return }
+    settleTown(true)
+  }
+
   // 일일 목표 자동 달성 체크
   const DAILY_GOALS = [
     { id: 'g1', text: '퀘스트 1건 완료', target: 1, reward: { gold: 100, fame: 0, crystals: 1 } },
@@ -2534,6 +2632,14 @@ function App({ initialSaveSlots }: { initialSaveSlots: (SaveSlotData | null)[] }
           <button onClick={() => setShowMercModal(true)}
             className="gm-button-chrome rounded-lg px-3 py-1.5 text-sm font-bold text-white transition-all">
             👥 용병 목록
+          </button>
+          <button onClick={() => { setTownNow(Date.now()); setShowTown(true) }} data-testid="open-town"
+            className="gm-button-chrome rounded-lg px-3 py-1.5 text-sm font-bold text-white transition-all relative">
+            🏘 마을
+            {townState.dispatch && (
+              <span className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full text-xs font-extrabold flex items-center justify-center text-white"
+                style={{ background: 'linear-gradient(135deg,#b45309,#d97706)' }}>1</span>
+            )}
           </button>
           <button onClick={() => setShowLootWarehouse(true)}
             className="gm-button-muted rounded-lg px-3 py-1.5 text-sm font-semibold transition-all"
@@ -4148,6 +4254,28 @@ function App({ initialSaveSlots }: { initialSaveSlots: (SaveSlotData | null)[] }
       })()}
 
       {/* ── Expedition Panel ─────────────────────────── */}
+      {showTown && (
+        <TownPanel
+          town={townState} mercs={mercs} deployedIds={deployedMercIds} gold={state.gold} ore={questMaterials.ore ?? 0} crystals={state.crystals ?? 0} now={townNow}
+          onClose={() => setShowTown(false)}
+          onBuild={() => runTownAction((t, w, now) => startSmithyBuild(t, w.gold, now))}
+          onCancelBuild={() => runTownAction((t, _w, now) => cancelConstruction(t, now))}
+          onForge={() => runTownAction((t, w) => buyForge(t, w.gold))}
+          onSiteWork={site => runTownAction((t, w, now) => startSiteWork(t, site, w, now))}
+          onCraft={kind => runTownAction((t, w) => craftSupply(t, kind, w))}
+          onSelectSupply={kind => runTownAction(t => selectSupply(t, kind))}
+          onTrade={side => runTownAction((t, w) => tradeOre(t, side, w))}
+          onLaunch={launchTownPatrol}
+          onInstant={instantTownPatrol}
+          onWatch={setTownViewer}
+        />
+      )}
+      {(() => {
+        const viewed = townViewer === 'live' ? (townState.dispatch ?? townState.history[0]?.replay) : townViewer === 'replay' ? townState.history[0]?.replay : null
+        if (!viewed) return null
+        return <BattleViewer key={`${townViewer}-${viewed.dispatchId}`} dispatch={viewed} now={townNow}
+          settled={townState.dispatch?.dispatchId !== viewed.dispatchId} onClose={() => setTownViewer(null)} />
+      })()}
       {showExpedition && activeExpedition && (
         <ExpeditionPanel
           expedition={activeExpedition}
